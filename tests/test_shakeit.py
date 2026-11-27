@@ -70,6 +70,22 @@ def test_disabled_motor_output_routes_nothing() -> None:
     assert not any("not routed" in t for t in titles(result))
 
 
+def test_profile_with_own_output_settings_overrides_global_routing() -> None:
+    data = motors([container("RPMContainer"), container("JumpContainer")],
+                  {"RPMContainer": "0;0;100;;;", "JumpContainer": "0;1;100;;;"})
+    profile = data["Profiles"][1]
+    profile["IncludeOutputSettingsInProfile"] = True
+    profile["OutputManager"] = {"ArduinoSettings": {"IsEnabled": True, "EffectToChannelsMapStore": {
+        "RPMContainer": {"All": {"MapsStore": "0;1;85;;;|1;1;85;;;"}},
+        "JumpContainer": {"Front": {"MapsStore": "0;0;100;;;"}}}}}
+    routed = {e["effect"]: e["routed"] for e in A.audit(None, data)["motors"]["effects"]}
+    assert routed == {"RPMContainer": True, "JumpContainer": False}
+
+    profile["IncludeOutputSettingsInProfile"] = False
+    routed = {e["effect"]: e["routed"] for e in A.audit(None, data)["motors"]["effects"]}
+    assert routed == {"RPMContainer": False, "JumpContainer": True}
+
+
 def test_stacked_continuous_effects_and_redundant_pairs() -> None:
     fx = [container(k, gain=90) for k in ("SpeedContainer", "LocalizedSpeedContainer", "RPMContainer",
                                           "RoadTextureContainer", "WheelsRumbleContainer")]

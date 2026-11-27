@@ -35,8 +35,8 @@ class ShakeItTools:
         """Bass shaker sound outputs (filters, latency mode, channels) and the motor routing table
         (effect and wheel position -> motor channels with gain) for every motor output (Arduino, Fanatec, ...)."""
         common, s = self._settings()
-        return {"ok": True, "source": str(common), "bass_outputs": A.bass_outputs(s["bass"]),
-                "motor_routing": A.motor_routing(s["motors"])}
+        return {"ok": True, "source": str(common), "bass_outputs": A.bass_outputs(s["bass"], A.active_profile(s["bass"])),
+                "motor_routing": A.motor_routing(s["motors"], A.active_profile(s["motors"]))}
 
 
 def build_server(tools: ShakeItTools | None = None) -> FastMCP:

@@ -91,9 +91,16 @@ def effects(profile: dict | None) -> list[dict]:
     return rows
 
 
-def bass_outputs(data: dict | None) -> list[dict]:
+def output_manager(data: dict | None, profile: dict | None = None) -> dict:
+    """The output settings in effect: a profile saved with "include output settings" carries its own."""
+    if profile and profile.get("IncludeOutputSettingsInProfile") and profile.get("OutputManager"):
+        return profile["OutputManager"]
+    return (data or {}).get("OutputManager") or {}
+
+
+def bass_outputs(data: dict | None, profile: dict | None = None) -> list[dict]:
     rows = []
-    for d in ((data or {}).get("OutputManager") or {}).get("ChannelsSettingsV3") or []:
+    for d in output_manager(data, profile).get("ChannelsSettingsV3") or []:
         channels = []
         for mode, v in (d.get("GlobalChannelsSettings") or {}).items():
             channels += [dict(m, mode=mode) for m in parse_maps((v or {}).get("MapsStore"))]
@@ -109,16 +116,15 @@ def bass_outputs(data: dict | None) -> list[dict]:
     return rows
 
 
-def motor_outputs(data: dict | None) -> dict[str, dict]:
+def motor_outputs(data: dict | None, profile: dict | None = None) -> dict[str, dict]:
     """Every motor output block (Arduino, Fanatec, Simagic, ...) that has an effect-to-channel map."""
-    manager = (data or {}).get("OutputManager") or {}
-    return {name: block for name, block in manager.items()
+    return {name: block for name, block in output_manager(data, profile).items()
             if isinstance(block, dict) and "EffectToChannelsMapStore" in block}
 
 
-def motor_routing(data: dict | None) -> list[dict]:
+def motor_routing(data: dict | None, profile: dict | None = None) -> list[dict]:
     rows = []
-    for output, block in motor_outputs(data).items():
+    for output, block in motor_outputs(data, profile).items():
         enabled = bool(block.get("IsEnabled")) and not block.get("ArduinoPluginDisabled", False)
         for effect, positions in (block.get("EffectToChannelsMapStore") or {}).items():
             for position, v in (positions or {}).items():
@@ -135,7 +141,7 @@ def _finding(severity: str, title: str, detail: str) -> dict:
 def audit(bass: dict | None, motors: dict | None, belt: dict | None = None) -> dict:
     bass_profile, motor_profile = active_profile(bass), active_profile(motors)
     bass_fx, motor_fx = effects(bass_profile), effects(motor_profile)
-    routed = {r["effect"] for r in motor_routing(motors) if r["output_enabled"] and r["channels"]}
+    routed = {r["effect"] for r in motor_routing(motors, motor_profile) if r["output_enabled"] and r["channels"]}
     for e in bass_fx:
         e["active"] = e["enabled"]
     for e in motor_fx:
@@ -181,7 +187,7 @@ def audit(bass: dict | None, motors: dict | None, belt: dict | None = None) -> d
             "A headroom heuristic, not a clipping measurement. Real clipping can only be measured on the signal "
             "(record the output by loopback and look for samples at full scale)."))
 
-    for d in bass_outputs(bass):
+    for d in bass_outputs(bass, bass_profile):
         if not d["enabled"]:
             continue
         if d["highpass_hz"] is None:
@@ -194,7 +200,7 @@ def audit(bass: dict | None, motors: dict | None, belt: dict | None = None) -> d
                 "info", f"{d['device']}: low-pass filter off",
                 "Content above ~100-200 Hz is mostly heard, not felt. A low-pass keeps the shaker on tactile duty."))
 
-    if any(r["output_enabled"] for r in motor_routing(motors)):
+    if any(r["output_enabled"] for r in motor_routing(motors, motor_profile)):
         unrouted = sorted(e["effect"] for e in motor_fx if e["enabled"] and not e["routed"] and e["effect"])
         if unrouted:
             findings.append(_finding(
@@ -213,8 +219,10 @@ def audit(bass: dict | None, motors: dict | None, belt: dict | None = None) -> d
 
     return {
         "bass": {"profile": (bass_profile or {}).get("Name"), "global_gain": (bass or {}).get("GlobalGain"),
-                 "profile_gain": (bass_profile or {}).get("GlobalGain"), "outputs": bass_outputs(bass), "effects": bass_fx},
-        "motors": {"profile": (motor_profile or {}).get("Name"), "effects": motor_fx, "routing": motor_routing(motors)},
+                 "profile_gain": (bass_profile or {}).get("GlobalGain"), "outputs": bass_outputs(bass, bass_profile),
+                 "effects": bass_fx},
+        "motors": {"profile": (motor_profile or {}).get("Name"), "effects": motor_fx,
+                   "routing": motor_routing(motors, motor_profile)},
         "belt": {k: v for k, v in belt.items() if k.endswith(("Enabled", "MaxG", "DeadZone", "Curve", "Smoothing",
                                                                  "Frequency", "Amplitude", "Intensity", "Duration"))},
         "findings": findings,
