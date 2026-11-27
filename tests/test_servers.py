@@ -1,0 +1,34 @@
+import asyncio
+
+from simrig_mcp.acconfig.server import build_server as build_acconfig
+from simrig_mcp.acconfig.store import AcConfig
+from simrig_mcp.pimax.server import PimaxTools
+from simrig_mcp.pimax.server import build_server as build_pimax
+
+
+def tool_names(server) -> set[str]:
+    return {t.name for t in asyncio.run(server.list_tools())}
+
+
+def test_acconfig_tools_and_read_only_mode(config: AcConfig) -> None:
+    full = tool_names(build_acconfig(config, read_only=False))
+    read_only = tool_names(build_acconfig(config, read_only=True))
+    assert {"ac_status", "ac_read", "ac_set", "ac_undo", "ac_install_mod"} <= full
+    assert "ac_read" in read_only and "ac_csp_doc" in read_only
+    assert not {"ac_set", "ac_set_many", "ac_write_text", "ac_install_mod", "ac_undo"} & read_only
+
+
+def test_tool_schema_hides_self(config: AcConfig) -> None:
+    tools = {t.name: t for t in asyncio.run(build_acconfig(config, read_only=False).list_tools())}
+    tool = tools["ac_set"]
+    schema = getattr(tool, "input_schema", None) or tool.inputSchema  # mcp 2.x renamed the field
+    props = schema["properties"]
+    assert set(props) == {"file", "section", "key", "value"}
+    assert "Example" in tools["ac_set"].description
+
+
+def test_pimax_read_only_mode(tmp_path) -> None:
+    tools = PimaxTools(data_dir=tmp_path)
+    assert "pimax_set" in tool_names(build_pimax(tools, read_only=False))
+    assert tool_names(build_pimax(tools, read_only=True)) == {
+        "pimax_status", "pimax_doctor", "pimax_settings", "pimax_runtime_state", "pimax_runtime_stats"}
