@@ -12,8 +12,19 @@ keep a backup, measure, and roll back if it got worse.
 | **`ac-config-mcp`** | Reads and edits **Assetto Corsa**, **Custom Shaders Patch** and **Content Manager** configuration: `video.ini`, CSP overrides, Pure config, CM video/CSP presets, post-processing filters, Python/Lua apps, mod install from a zip. Every write is backed up and undoable. |
 | **`pimax-mcp`** | Reads and adjusts a **Pimax** headset through the official Pimax Play CLI, and parses the Pimax runtime logs for what the CLI does not show: the render settings actually in effect per game, and per-session app/compositor FPS with missed, stale and discarded frames. |
 
-Built while tuning a Pimax Crystal + RTX 4090 for Assetto Corsa in VR. That work produced a guide nobody had
-written yet: [running AC in CSP's native OpenXR mode with eye-tracked foveated rendering on a Pimax](docs/assetto-corsa-csp-openxr-eye-tracked-vrs.md).
+## Why I built this
+
+I'm a huge sim racing fan. My rig is a Fanatec direct drive wheel, a Pimax Crystal in VR and a SimHub setup with
+bass shakers, vibration motors, wind and an active belt tensioner, mostly driving Assetto Corsa with CSP.
+
+Anyone with a rig like that knows the pain: hundreds of settings spread across `video.ini`, CSP overrides, Content
+Manager presets, Pimax Play and the runtime, and every forum thread swears by a different combination. I wanted an
+AI assistant to help me tune it like an engineer would: look at the real config, change one thing at a time,
+measure, and roll back if it got worse. So I built these servers to give it exactly that, safely.
+
+The first thing it helped me find was something I couldn't find written anywhere: a guide to
+[running AC in CSP's native OpenXR mode with eye-tracked foveated rendering on a Pimax](docs/assetto-corsa-csp-openxr-eye-tracked-vrs.md).
+I'm sharing it all in case it saves other sim racers some evenings of trial and error.
 
 ## Why not just edit the files?
 
@@ -38,17 +49,27 @@ You can. The point is letting an assistant do it **safely**:
 
 ## Install
 
+With [uv](https://docs.astral.sh/uv/), from the latest release:
+
+```powershell
+uv tool install https://github.com/luangrezende/simrig-mcp/releases/download/v0.1.0/simrig_mcp-0.1.0-py3-none-any.whl
+```
+
+This puts `ac-config-mcp` and `pimax-mcp` on your PATH. Without uv: `pip install <the same .whl URL>`.
+
+From source:
+
 ```powershell
 git clone https://github.com/luangrezende/simrig-mcp
 cd simrig-mcp
-uv sync            # or: py -m venv .venv; .venv\Scripts\pip install -e .
+uv sync            # servers end up in .venv\Scripts\
 ```
 
 ### Claude Code
 
 ```powershell
-claude mcp add acconfig -- "C:\path\to\simrig-mcp\.venv\Scripts\ac-config-mcp.exe"
-claude mcp add pimax -- "C:\path\to\simrig-mcp\.venv\Scripts\pimax-mcp.exe"
+claude mcp add acconfig -- ac-config-mcp
+claude mcp add pimax -- pimax-mcp
 ```
 
 ### Any MCP client (JSON)
@@ -56,11 +77,13 @@ claude mcp add pimax -- "C:\path\to\simrig-mcp\.venv\Scripts\pimax-mcp.exe"
 ```json
 {
   "mcpServers": {
-    "acconfig": { "command": "C:\\path\\to\\simrig-mcp\\.venv\\Scripts\\ac-config-mcp.exe" },
-    "pimax":    { "command": "C:\\path\\to\\simrig-mcp\\.venv\\Scripts\\pimax-mcp.exe" }
+    "acconfig": { "command": "ac-config-mcp" },
+    "pimax":    { "command": "pimax-mcp" }
   }
 }
 ```
+
+If your client does not see the PATH, use the full path (`uv tool dir --bin` shows where uv put them).
 
 ## Configuration
 
