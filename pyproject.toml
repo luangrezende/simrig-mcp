@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "simrig-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP servers for sim racing on Windows: Assetto Corsa / CSP / Content Manager config and Pimax VR headsets."
 readme = "README.md"
 license = "MIT"
@@ -18,7 +18,13 @@ classifiers = [
     "Topic :: Games/Entertainment :: Simulation",
 ]
 
+[project.urls]
+Homepage = "https://github.com/luangrezende/simrig-mcp"
+Issues = "https://github.com/luangrezende/simrig-mcp/issues"
+Guide = "https://github.com/luangrezende/simrig-mcp/blob/main/docs/assetto-corsa-csp-openxr-eye-tracked-vrs.md"
+
 [project.scripts]
+simrig-mcp = "simrig_mcp.__main__:main"
 ac-config-mcp = "simrig_mcp.acconfig.server:main"
 pimax-mcp = "simrig_mcp.pimax.server:main"
 

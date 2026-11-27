@@ -49,27 +49,16 @@ You can. The point is letting an assistant do it **safely**:
 
 ## Install
 
-With [uv](https://docs.astral.sh/uv/), from the latest release:
-
-```powershell
-uv tool install https://github.com/luangrezende/simrig-mcp/releases/download/v0.1.0/simrig_mcp-0.1.0-py3-none-any.whl
-```
-
-This puts `ac-config-mcp` and `pimax-mcp` on your PATH. Without uv: `pip install <the same .whl URL>`.
-
-From source:
-
-```powershell
-git clone https://github.com/luangrezende/simrig-mcp
-cd simrig-mcp
-uv sync            # servers end up in .venv\Scripts\
-```
+Published on [PyPI](https://pypi.org/project/simrig-mcp/) and in the official
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.luangrezende/ac-config-mcp` and
+`io.github.luangrezende/pimax-mcp`. With [uv](https://docs.astral.sh/uv/) there is nothing to install by hand:
+the client runs `uvx simrig-mcp acconfig` / `uvx simrig-mcp pimax`.
 
 ### Claude Code
 
 ```powershell
-claude mcp add acconfig -- ac-config-mcp
-claude mcp add pimax -- pimax-mcp
+claude mcp add acconfig -- uvx simrig-mcp acconfig
+claude mcp add pimax -- uvx simrig-mcp pimax
 ```
 
 ### Any MCP client (JSON)
@@ -77,13 +66,17 @@ claude mcp add pimax -- pimax-mcp
 ```json
 {
   "mcpServers": {
-    "acconfig": { "command": "ac-config-mcp" },
-    "pimax":    { "command": "pimax-mcp" }
+    "acconfig": { "command": "uvx", "args": ["simrig-mcp", "acconfig"] },
+    "pimax":    { "command": "uvx", "args": ["simrig-mcp", "pimax"] }
   }
 }
 ```
 
-If your client does not see the PATH, use the full path (`uv tool dir --bin` shows where uv put them).
+Without uv: `pip install simrig-mcp` puts `ac-config-mcp` and `pimax-mcp` on your PATH.
+From source: `git clone https://github.com/luangrezende/simrig-mcp`, then `uv sync` (servers end up in `.venv\Scripts\`).
+
+<!-- mcp-name: io.github.luangrezende/ac-config-mcp -->
+<!-- mcp-name: io.github.luangrezende/pimax-mcp -->
 
 ## Configuration
 

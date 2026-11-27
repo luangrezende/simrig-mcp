@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.luangrezende/pimax-mcp",
+  "title": "Pimax VR",
+  "description": "Pimax VR headset settings via the Pimax Play CLI, plus per-session FPS and missed frames from logs.",
+  "repository": {
+    "url": "https://github.com/luangrezende/simrig-mcp",
+    "source": "github"
+  },
+  "version": "0.1.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "simrig-mcp",
+      "version": "0.1.1",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "pimax"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "PIMAX_CLI",
+          "description": "Path to pimax.exe (default: the one installed with Pimax Play)"
+        },
+        {
+          "name": "PIMAX_MCP_HOME",
+          "description": "Where changes.log goes (default %LOCALAPPDATA%\\pimax-mcp)"
+        },
+        {
+          "name": "PIMAX_MCP_READ_ONLY",
+          "description": "Set to 1 to register only the read tools"
+        }
+      ]
+    }
+  ]
+}

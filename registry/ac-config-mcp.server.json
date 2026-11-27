@@ -1,0 +1,50 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.luangrezende/ac-config-mcp",
+  "title": "Assetto Corsa Config",
+  "description": "Edit Assetto Corsa, CSP and Content Manager config safely: every change backed up and undoable.",
+  "repository": {
+    "url": "https://github.com/luangrezende/simrig-mcp",
+    "source": "github"
+  },
+  "version": "0.1.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "simrig-mcp",
+      "version": "0.1.1",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "acconfig"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "AC_ROOT",
+          "description": "Assetto Corsa install folder (auto-detected from Steam libraries)"
+        },
+        {
+          "name": "AC_DOCUMENTS",
+          "description": "Documents\\Assetto Corsa folder (auto-detected, follows OneDrive redirection)"
+        },
+        {
+          "name": "CM_PRESETS",
+          "description": "Content Manager presets folder (default %LOCALAPPDATA%\\AcTools Content Manager\\Presets)"
+        },
+        {
+          "name": "AC_CONFIG_MCP_HOME",
+          "description": "Where backups and changes.log go (default %LOCALAPPDATA%\\ac-config-mcp)"
+        },
+        {
+          "name": "AC_CONFIG_MCP_READ_ONLY",
+          "description": "Set to 1 to register only the read tools"
+        }
+      ]
+    }
+  ]
+}
