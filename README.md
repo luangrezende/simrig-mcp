@@ -3,7 +3,7 @@
 [![CI](https://github.com/luangrezende/simrig-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/luangrezende/simrig-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Two [MCP](https://modelcontextprotocol.io) servers that let an AI assistant (Claude Code, Claude Desktop, Cursor, ...)
+Three [MCP](https://modelcontextprotocol.io) servers that let an AI assistant (Claude Code, Claude Desktop, Cursor, ...)
 work on a Windows sim racing rig the way a careful engineer would: read the real configuration, change one thing,
 keep a backup, measure, and roll back if it got worse.
 
@@ -11,6 +11,11 @@ keep a backup, measure, and roll back if it got worse.
 |---|---|
 | **`ac-config-mcp`** | Reads and edits **Assetto Corsa**, **Custom Shaders Patch** and **Content Manager** configuration: `video.ini`, CSP overrides, Pure config, CM video/CSP presets, post-processing filters, Python/Lua apps, mod install from a zip. Every write is backed up and undoable. |
 | **`pimax-mcp`** | Reads and adjusts a **Pimax** headset through the official Pimax Play CLI, and parses the Pimax runtime logs for what the CLI does not show: the render settings actually in effect per game, and per-session app/compositor FPS with missed, stale and discarded frames. |
+| **`shakeit-mcp`** | Audits **SimHub ShakeIt** haptics (bass shakers, every motor output such as Arduino, Fanatec or Simagic, and a SimParts belt): the same event on several devices, continuous effects stacked on one shaker, redundant effect pairs, gain headroom, filters and motor effects that are on but routed nowhere. Read-only. Also a plain CLI: `uvx simrig-mcp shakeit-audit`. |
+
+Two guides came out of this work and are useful without any AI at all:
+[eye-tracked foveated rendering in Assetto Corsa on a Pimax](docs/assetto-corsa-csp-openxr-eye-tracked-vrs.md) and
+[SimHub haptics: one event, one owner](docs/simhub-haptics-one-event-one-owner.md).
 
 ## Why I built this
 
@@ -46,19 +51,21 @@ You can. The point is letting an assistant do it **safely**:
 - Windows, Python 3.10+
 - `ac-config-mcp`: Assetto Corsa (Steam). CSP and Content Manager are optional but most tools assume them.
 - `pimax-mcp`: Pimax Play running (tested with Pimax Play 2.0.4 and a Crystal OG). The CLI ships with Pimax Play.
+- `shakeit-mcp`: SimHub installed (it reads the settings files; SimHub does not need to be running).
 
 ## Install
 
 Published on [PyPI](https://pypi.org/project/simrig-mcp/) and in the official
-[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.luangrezende/ac-config-mcp` and
-`io.github.luangrezende/pimax-mcp`. With [uv](https://docs.astral.sh/uv/) there is nothing to install by hand:
-the client runs `uvx simrig-mcp acconfig` / `uvx simrig-mcp pimax`.
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.luangrezende/ac-config-mcp`,
+`io.github.luangrezende/pimax-mcp` and `io.github.luangrezende/shakeit-mcp`. With [uv](https://docs.astral.sh/uv/)
+there is nothing to install by hand: the client runs `uvx simrig-mcp acconfig|pimax|shakeit`.
 
 ### Claude Code
 
 ```powershell
 claude mcp add acconfig -- uvx simrig-mcp acconfig
 claude mcp add pimax -- uvx simrig-mcp pimax
+claude mcp add shakeit -- uvx simrig-mcp shakeit
 ```
 
 ### Any MCP client (JSON)
@@ -67,16 +74,18 @@ claude mcp add pimax -- uvx simrig-mcp pimax
 {
   "mcpServers": {
     "acconfig": { "command": "uvx", "args": ["simrig-mcp", "acconfig"] },
-    "pimax":    { "command": "uvx", "args": ["simrig-mcp", "pimax"] }
+    "pimax":    { "command": "uvx", "args": ["simrig-mcp", "pimax"] },
+    "shakeit":  { "command": "uvx", "args": ["simrig-mcp", "shakeit"] }
   }
 }
 ```
 
-Without uv: `pip install simrig-mcp` puts `ac-config-mcp` and `pimax-mcp` on your PATH.
+Without uv: `pip install simrig-mcp` puts `ac-config-mcp` and `pimax-mcp` on your PATH (and `simrig-mcp shakeit`).
 From source: `git clone https://github.com/luangrezende/simrig-mcp`, then `uv sync` (servers end up in `.venv\Scripts\`).
 
 <!-- mcp-name: io.github.luangrezende/ac-config-mcp -->
 <!-- mcp-name: io.github.luangrezende/pimax-mcp -->
+<!-- mcp-name: io.github.luangrezende/shakeit-mcp -->
 
 ## Configuration
 
@@ -92,6 +101,7 @@ Everything is auto-detected; override only if needed.
 | `PIMAX_CLI` | `%ProgramFiles%\Pimax\PimaxClient\pimaxui\resources\pimaxcli\pimax.exe` |
 | `PIMAX_MCP_HOME` | `%LOCALAPPDATA%\pimax-mcp` (`changes.log`) |
 | `PIMAX_MCP_READ_ONLY` | off |
+| `SIMHUB_DIR` | `%ProgramFiles(x86)%\SimHub` (settings read from `PluginsData\Common`) |
 
 ## Tools
 
@@ -125,6 +135,16 @@ With AC running, most changes apply on the next session.
 
 Refresh rate, FOV, foveated rendering and Smart Smoothing are not exposed by the Pimax CLI; change them in Pimax Play.
 The PimaxClient `config.json` (login token) is never read.
+
+### shakeit-mcp
+
+| Tool | What it returns |
+|---|---|
+| `shakeit_audit` | Findings for the active bass and motor profiles, following [one event, one owner](docs/simhub-haptics-one-event-one-owner.md) |
+| `shakeit_effects` | Effects of the active `bass` or `motors` profile: enabled, gain, filter, output, routed |
+| `shakeit_outputs` | Shaker sound outputs (filters, latency mode, channels) and the motor routing table per output |
+
+The same audit runs without any AI: `uvx simrig-mcp shakeit-audit` (add `--json` for the full result).
 
 ## Example session
 

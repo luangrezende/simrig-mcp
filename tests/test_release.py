@@ -18,7 +18,7 @@ def pyproject() -> dict:
 
 
 def test_registry_files_exist_for_both_servers() -> None:
-    assert [f.name for f in SERVER_FILES] == ["ac-config-mcp.server.json", "pimax-mcp.server.json"]
+    assert [f.name for f in SERVER_FILES] == ["ac-config-mcp.server.json", "pimax-mcp.server.json", "shakeit-mcp.server.json"]
 
 
 @pytest.mark.parametrize("path", SERVER_FILES, ids=lambda p: p.name)
@@ -30,7 +30,7 @@ def test_server_json_matches_package(path: Path) -> None:
     assert package["identifier"] == pyproject()["project"]["name"]
     assert package["version"] == version
     assert len(server["description"]) <= 100 and len(server["title"]) <= 100
-    assert package["packageArguments"][0]["value"] in {"acconfig", "pimax"}
+    assert package["packageArguments"][0]["value"] in {"acconfig", "pimax", "shakeit"}
 
 
 @pytest.mark.parametrize("path", SERVER_FILES, ids=lambda p: p.name)
@@ -44,3 +44,8 @@ def test_dispatcher_rejects_unknown_server(capsys: pytest.CaptureFixture[str]) -
     assert main([]) == 2
     assert main(["simhub"]) == 2
     assert "usage" in capsys.readouterr().err
+
+
+def test_dispatcher_runs_shakeit_audit_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["shakeit-audit", str(tmp_path)]) == 1
+    assert "no ShakeIt settings" in capsys.readouterr().out

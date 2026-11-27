@@ -1,0 +1,34 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.luangrezende/shakeit-mcp",
+  "title": "SimHub ShakeIt Audit",
+  "description": "Read-only audit of SimHub ShakeIt haptics: redundant events, stacked effects, motor routing.",
+  "repository": {
+    "url": "https://github.com/luangrezende/simrig-mcp",
+    "source": "github"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "simrig-mcp",
+      "version": "0.2.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "shakeit"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "SIMHUB_DIR",
+          "description": "SimHub install folder (default %ProgramFiles(x86)%\\SimHub)"
+        }
+      ]
+    }
+  ]
+}

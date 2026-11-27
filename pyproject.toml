@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "simrig-mcp"
-version = "0.1.1"
-description = "MCP servers for sim racing on Windows: Assetto Corsa / CSP / Content Manager config and Pimax VR headsets."
+version = "0.2.0"
+description = "MCP servers for sim racing on Windows: Assetto Corsa / CSP / Content Manager config, Pimax VR headsets and SimHub ShakeIt haptics."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["mcp>=1.2"]
-keywords = ["mcp", "assetto-corsa", "csp", "content-manager", "pimax", "openxr", "vr", "sim-racing"]
+keywords = ["mcp", "assetto-corsa", "csp", "content-manager", "pimax", "openxr", "vr", "sim-racing", "simhub", "bass-shaker", "haptics"]
 classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
