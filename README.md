@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/luangrezende/simrig-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/luangrezende/simrig-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![simrig-mcp MCP server](https://glama.ai/mcp/servers/luangrezende/simrig-mcp/badges/score.svg)](https://glama.ai/mcp/servers/luangrezende/simrig-mcp)
 
 Three [MCP](https://modelcontextprotocol.io) servers that let an AI assistant (Claude Code, Claude Desktop, Cursor, ...)
 work on a Windows sim racing rig the way a careful engineer would: read the real configuration, change one thing,
