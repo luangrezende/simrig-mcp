@@ -14,7 +14,7 @@ keep a backup, measure, and roll back if it got worse.
 | **`pimax-mcp`** | Reads and adjusts a **Pimax** headset through the official Pimax Play CLI, and parses the Pimax runtime logs for what the CLI does not show: the render settings actually in effect per game, and per-session app/compositor FPS with missed, stale and discarded frames. |
 | **`shakeit-mcp`** | Audits **SimHub ShakeIt** haptics (bass shakers and motor outputs such as Arduino, Fanatec or Simagic, and a SimParts belt): the same event on several devices, continuous effects stacked on one shaker, gain headroom, effects that are on but routed nowhere. Read-only. |
 
-**Status:** beta, actively maintained (0.2.2, November 2026). I use it on my own rig every week; Windows only. Bug reports and ideas go in
+**Status:** beta, actively maintained (0.3.0, November 2026). I use it on my own rig every week; Windows only. Bug reports and ideas go in
 [issues](https://github.com/luangrezende/simrig-mcp/issues).
 
 ## Why not just edit the files, or use Content Manager presets?
@@ -91,13 +91,29 @@ The assistant reads `pimax_runtime_stats(exe="acs")` (missed frames, GPU%), `pim
 `ac_read("ext/vr_tweaks.ini")`, proposes a single change, applies it with `ac_set` after you agree, and after
 your next stint compares the stats again. If it got worse: `ac_undo`.
 
+More things people ask:
+
+> "I just downloaded a ppfilter zip to Downloads. Install it and make it the filter in my VR preset."
+
+`ac_install_mod` shows the plan first (files, overwrites, skipped executables), installs with a backup, then
+`ac_set_pp_filter` and `ac_save_video_preset` keep your old preset untouched as a way back.
+
+> "AC crashed while loading the track. What happened?"
+
+`ac_crash_report` pulls the crash stack from the AC log, the fatal lines from the CSP log, the track and the dump file.
+
+> "Switch to monitor" / "back to VR"
+
+`ac_switch_mode` applies the CSP preset and the video preset together, so VR-only CSP options never end up on the
+monitor (a common cause of crashes on load).
+
 ## What it does not do
 
 - Run on Linux or macOS: Assetto Corsa, Pimax Play and SimHub are Windows tools, and so are the paths here.
 - Change Pimax refresh rate, FOV, foveated rendering or Smart Smoothing: the Pimax CLI does not expose them, so set
   them in Pimax Play. The PimaxClient `config.json` (login token) is never read.
 - Write SimHub settings: `shakeit-mcp` only reads and reports.
-- Notice changes for an open Content Manager: CM may show old values until it reloads.
+- Stop an open Content Manager from writing its own settings back: every write warns you to restart CM first.
 
 ## Guides
 
