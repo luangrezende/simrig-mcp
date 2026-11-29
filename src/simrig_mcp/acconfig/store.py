@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +18,16 @@ ACROOT_FILES = {"opencomposite.ini"}
 TEXT_SUFFIXES = {".ini", ".txt", ".lut", ".lua", ".py", ".json", ".cfg"}
 AC_ROOT_DIRS = {"apps", "extension", "content", "system"}
 NEVER_INSTALL = {".exe", ".msi", ".bat", ".cmd", ".ps1", ".scr", ".dll"}
+CSP_FATAL, CSP_WARNING = "💀", "🚨"
 INFO_SECTION_PREFIXES = ("ℹ", "â„¹")  # CSP's informational header, also as cp1252 mojibake
+
+
+SEVEN_ZIP_CANDIDATES = (Path(r"C:\Program Files\7-Zip\7z.exe"), Path(r"C:\Program Files (x86)\7-Zip\7z.exe"))
+ARCHIVE_SUFFIXES = {".zip", ".7z", ".rar"}
+
+
+def find_seven_zip() -> Path | None:
+    return next((p for p in SEVEN_ZIP_CANDIDATES if p.is_file()), None)
 
 
 def running_processes() -> dict[str, bool]:
@@ -31,9 +41,11 @@ def running_processes() -> dict[str, bool]:
 
 
 class AcConfig:
-    def __init__(self, paths: AcPaths, running: Callable[[], dict[str, bool]] = running_processes):
+    def __init__(self, paths: AcPaths, running: Callable[[], dict[str, bool]] = running_processes,
+                 seven_zip: Path | None | bool = True):
         self.paths = paths
         self._running = running
+        self.seven_zip = find_seven_zip() if seven_zip is True else seven_zip or None
 
     # ---------- internals ----------
 
@@ -74,9 +86,14 @@ class AcConfig:
             f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), **entry}, ensure_ascii=False) + "\n")
 
     def _warning(self) -> str | None:
-        if self._running().get("assetto_corsa_running"):
-            return "Assetto Corsa is running: most changes apply on the next session (some CSP options apply live)."
-        return None
+        running = self._running()
+        notes = []
+        if running.get("assetto_corsa_running"):
+            notes.append("Assetto Corsa is running: most changes apply on the next session (some CSP options apply live).")
+        if running.get("content_manager_running"):
+            notes.append("Content Manager is open: it may write its own in-memory settings over this change; "
+                         "restart it (or reopen its settings page) before launching.")
+        return " ".join(notes) or None
 
     # ---------- read ----------
 
@@ -137,6 +154,26 @@ class AcConfig:
         """Content Manager presets: video (.cmpreset) and CSP (.ini)."""
         return {"video": sorted(p.stem for p in self.paths.video_presets.glob("*.cmpreset")),
                 "csp": sorted(p.stem for p in self.paths.csp_presets.glob("*.ini"))}
+
+    def crash_report(self) -> dict:
+        """What went wrong in the last session: the 'CRASH in' stack from the AC log, CSP fatal lines, the track being
+        loaded and the newest crash dump in Documents/Assetto Corsa/logs. Read only."""
+        logs = self.paths.documents_cfg.parent / "logs"
+
+        def lines(name: str) -> list[str]:
+            path = logs / name
+            return path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []
+
+        ac, csp = lines("log.txt"), lines("custom_shaders_patch.log")
+        start = next((i for i, line in enumerate(ac) if line.startswith("CRASH in")), None)
+        ac_crash = [line for line in ac[start:start + 40] if line.strip()] if start is not None else []
+        fatal = [line.split(CSP_FATAL, 1)[1].strip() for line in csp if CSP_FATAL in line]
+        tracks = [m.group(1) for line in ac if (m := re.match(r"Creating physics track: (\S+)", line))]
+        dumps = sorted(logs.glob("dmp-*.zip"), key=lambda p: p.stat().st_mtime) if logs.exists() else []
+        return {"ok": True, "crashed": bool(ac_crash or fatal), "ac_crash": ac_crash, "csp_fatal": fatal[-10:],
+                "csp_warnings": sum(1 for line in csp if CSP_WARNING in line),
+                "last_track": tracks[-1] if tracks else None,
+                "latest_dump": dumps[-1].name if dumps else None, "logs": str(logs)}
 
     def read_video_preset(self, name: str) -> dict:
         """The video.ini stored inside a Content Manager video preset."""
@@ -226,8 +263,7 @@ class AcConfig:
         backup = self._backup([target], f"apply video preset {name}")
         ini.save(target, data["VideoData"].replace("\r\n", "\n").rstrip("\n").split("\n"), ini.load(target)[1])
         self._log({"action": "apply_video_preset", "preset": name, "backup": backup})
-        return {"ok": True, "preset": name, "backup": backup,
-                "warning": "If Content Manager is open it may show old values until it reloads. " + (self._warning() or "")}
+        return {"ok": True, "preset": name, "backup": backup, "warning": self._warning()}
 
     def save_video_preset(self, name: str) -> dict:
         """Save the current cfg/video.ini as a Content Manager video preset."""
@@ -290,6 +326,73 @@ class AcConfig:
         self._log({"action": "save_csp_preset", "preset": name, "modules": affected, "backup": backup})
         return {"ok": True, "preset": str(target), "modules": affected, "backup": backup}
 
+    @property
+    def _modes_path(self) -> Path:
+        return self.paths.data_dir / "modes.json"
+
+    def _load_modes(self) -> dict[str, dict[str, str]]:
+        if not self._modes_path.exists():
+            return {}
+        return json.loads(self._modes_path.read_text(encoding="utf-8"))
+
+    def _missing_presets(self, csp_preset: str, video_preset: str) -> list[str]:
+        presets = self.list_presets()
+        missing = []
+        if csp_preset not in presets["csp"]:
+            missing.append(f"CSP preset '{csp_preset}'")
+        if video_preset not in presets["video"]:
+            missing.append(f"video preset '{video_preset}'")
+        return missing
+
+    def _current_mode(self, modes: dict[str, dict[str, str]]) -> str | None:
+        video = self.paths.roots["cfg"] / "video.ini"
+        if not video.exists():
+            return None
+        current = ini.parse(ini.load(video)[0])
+        for mode, pair in modes.items():
+            preset = self.read_video_preset(pair["video_preset"])
+            if preset["ok"] and all(current.get(section, {}).get(key) == value
+                                    for section, values in preset["video"].items() for key, value in values.items()):
+                return mode
+        return None
+
+    def list_modes(self) -> dict:
+        """Named setups (e.g. 'vr', 'monitor'), each a Content Manager CSP preset + video preset applied together.
+        'current' is the mode whose video preset matches cfg/video.ini right now (None if no mode matches)."""
+        modes = self._load_modes()
+        return {"ok": True, "modes": modes, "current": self._current_mode(modes), "file": str(self._modes_path)}
+
+    def set_mode(self, mode: str, csp_preset: str, video_preset: str) -> dict:
+        """Save or update a named mode: the CSP preset and video preset that must always be switched together."""
+        missing = self._missing_presets(csp_preset, video_preset)
+        if missing:
+            return {"ok": False, "error": "not found: " + ", ".join(missing), "available": self.list_presets()}
+        modes = self._load_modes()
+        modes[mode] = {"csp_preset": csp_preset, "video_preset": video_preset}
+        backup = self._backup([self._modes_path], f"set mode {mode}")
+        self.paths.data_dir.mkdir(parents=True, exist_ok=True)
+        self._modes_path.write_text(json.dumps(modes, indent=2, ensure_ascii=False), encoding="utf-8")
+        self._log({"action": "set_mode", "mode": mode, **modes[mode], "backup": backup})
+        return {"ok": True, "mode": mode, **modes[mode], "backup": backup}
+
+    def switch_mode(self, mode: str) -> dict:
+        """Switch between setups (e.g. VR <-> monitor) by applying the mode's CSP preset and video preset together.
+        Applying only one of them can leave VR-only CSP options (OpenXR, VRS) active on a monitor, which may crash
+        the game while loading. Refuses while Assetto Corsa is running; nothing changes if a preset is missing."""
+        modes = self._load_modes()
+        if mode not in modes:
+            return {"ok": False, "error": f"unknown mode '{mode}'", "available": sorted(modes)}
+        if self._running().get("assetto_corsa_running"):
+            return {"ok": False, "error": "close Assetto Corsa before switching modes"}
+        pair = modes[mode]
+        missing = self._missing_presets(pair["csp_preset"], pair["video_preset"])
+        if missing:
+            return {"ok": False, "error": "not found: " + ", ".join(missing)}
+        csp = self.apply_csp_preset(pair["csp_preset"])
+        video = self.apply_video_preset(pair["video_preset"])
+        return {"ok": csp["ok"] and video["ok"], "mode": mode, **pair,
+                "backups": [csp.get("backup"), video.get("backup")], "warning": self._warning()}
+
     def set_python_app(self, app: str, active: bool) -> dict:
         """Enable or disable an AC Python app (cfg/python.ini [APP] ACTIVE)."""
         if not (self.paths.ac_root / "apps" / "python" / app).is_dir():
@@ -322,7 +425,7 @@ class AcConfig:
         backup = self._backup([path], f"replace_text {file}")
         ini.save(path, text.replace(old, new).split("\n"), fmt)
         self._log({"action": "replace_text", "file": file, "backup": backup})
-        return {"ok": True, "file": str(path), "backup": backup}
+        return {"ok": True, "file": str(path), "backup": backup, "warning": self._warning()}
 
     def _plan_install(self, extracted: Path) -> list[tuple[Path, Path]]:
         ac_root = self.paths.ac_root
@@ -343,23 +446,59 @@ class AcConfig:
                 plan.append((d, ac_root / "content" / "tracks" / d.name))
         return plan
 
-    def install_mod(self, zip_path: str, dry_run: bool = True) -> dict:
-        """Install a mod from an already-downloaded .zip (CSP/Pure-style folders, apps, cars, tracks).
-        dry_run=True only shows the plan. Real install: AC must be closed; every overwritten file is backed up and
-        undo() restores them and removes files that did not exist. Executables and scripts are never copied."""
-        src = Path(zip_path)
-        if not src.is_file() or src.suffix.lower() != ".zip":
-            return {"ok": False, "error": "give an existing .zip (extract .7z/.rar and re-zip, or use Content Manager)"}
-        self.paths.data_dir.mkdir(parents=True, exist_ok=True)
-        tmp = Path(tempfile.mkdtemp(prefix="acmod_", dir=str(self.paths.data_dir))).resolve()
-        try:
+    def _extract(self, src: Path, tmp: Path) -> str | None:
+        """Extract src into tmp; returns an error message, or None on success."""
+        if src.suffix.lower() == ".zip":
             with zipfile.ZipFile(src) as z:
                 for info in z.infolist():
                     target = (tmp / info.filename).resolve()
                     if target != tmp and tmp not in target.parents:
-                        return {"ok": False, "error": f"zip entry escapes the target folder: {info.filename}"}
+                        return f"zip entry escapes the target folder: {info.filename}"
                 z.extractall(tmp)
-            plan = self._plan_install(tmp)
+            return None
+        if self.seven_zip is None:
+            return "7-Zip not found: install it, or extract the archive and pass the folder"
+        flags = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace",
+                 "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+        try:
+            listing = subprocess.run([str(self.seven_zip), "l", "-slt", "-ba", str(src)], timeout=120, **flags)
+        except subprocess.TimeoutExpired:
+            return "7-Zip took too long to list the archive"
+        if listing.returncode != 0:
+            return f"7-Zip could not read the archive: {listing.stderr.strip()[:200]}"
+        for line in listing.stdout.splitlines():
+            if line.startswith("Path = "):
+                name = line[len("Path = "):]
+                target = (tmp / name).resolve()
+                if Path(name).is_absolute() or (target != tmp and tmp not in target.parents):
+                    return f"archive entry escapes the target folder: {name}"
+        try:
+            done = subprocess.run([str(self.seven_zip), "x", "-y", f"-o{tmp}", str(src)], timeout=600, **flags)
+        except subprocess.TimeoutExpired:
+            return "7-Zip took too long to extract the archive"
+        if done.returncode != 0:
+            return f"7-Zip failed to extract: {done.stderr.strip()[:200]}"
+        return None
+
+    def install_mod(self, zip_path: str, dry_run: bool = True) -> dict:
+        """Install an already-downloaded mod (CSP/Pure-style folders, ppfilters, apps, cars, tracks) from a .zip, .7z,
+        .rar or an already-extracted folder. dry_run=True only shows the plan. Real install: AC must be closed; every
+        overwritten file is backed up and undo() restores them and removes files that did not exist. Executables and
+        scripts are never copied. .7z/.rar need 7-Zip installed."""
+        src = Path(zip_path)
+        if not (src.is_dir() or (src.is_file() and src.suffix.lower() in ARCHIVE_SUFFIXES)):
+            return {"ok": False, "error": "give an existing .zip/.7z/.rar or an extracted folder"}
+        self.paths.data_dir.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix="acmod_", dir=str(self.paths.data_dir))).resolve()
+        try:
+            if src.is_dir():
+                staged = src.resolve()
+            else:
+                error = self._extract(src, tmp)
+                if error:
+                    return {"ok": False, "error": error}
+                staged = tmp
+            plan = self._plan_install(staged)
             if not plan:
                 return {"ok": False, "error": "unrecognized layout (no apps/extension/content/system, car or track folder)"}
             files = [(f, dst / f.relative_to(s)) for s, dst in plan for f in sorted(s.rglob("*")) if f.is_file()]
@@ -367,7 +506,7 @@ class AcConfig:
             to_copy = [(f, t) for f, t in files if f not in skipped]
             summary = {"destinations": sorted({str(dst) for _, dst in plan}), "files": len(to_copy),
                        "overwrites": sum(1 for _, t in to_copy if t.exists()),
-                       "skipped_executables": [f.relative_to(tmp).as_posix() for f in skipped]}
+                       "skipped_executables": [f.relative_to(staged).as_posix() for f in skipped]}
             if dry_run:
                 return {"ok": True, "dry_run": True, **summary}
             if self._running().get("assetto_corsa_running"):
@@ -377,7 +516,7 @@ class AcConfig:
                 t.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, t)
             self._log({"action": "install_mod", "zip": src.name, **summary, "backup": backup})
-            return {"ok": True, **summary, "backup": backup}
+            return {"ok": True, **summary, "backup": backup, "warning": self._warning()}
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -411,4 +550,5 @@ class AcConfig:
                 original.unlink()
                 restored.append(f"{original} (removed; did not exist before)")
         self._log({"action": "undo", "backup": d.name, "safety_backup": safety})
-        return {"ok": True, "restored_from": d.name, "files": restored, "safety_backup": safety}
+        return {"ok": True, "restored_from": d.name, "files": restored, "safety_backup": safety,
+                "warning": self._warning()}

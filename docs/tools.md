@@ -15,10 +15,20 @@ Files are addressed as `<root>/<relative path>`:
 | `ac_csp_doc` - CSP default + inline docs + your override | `ac_apply_csp_preset`, `ac_save_csp_preset` |
 | `ac_list_presets`, `ac_read_video_preset` | `ac_set_pp_filter`, `ac_set_python_app` |
 | `ac_list_pp_filters`, `ac_list_apps` | `ac_write_text`, `ac_replace_text` - Lua/Python/config text |
-| `ac_read_text`, `ac_list_backups` | `ac_install_mod` (dry run by default), `ac_undo` |
+| `ac_read_text`, `ac_list_backups` | `ac_install_mod` - .zip/.7z/.rar or folder, dry run by default; `ac_undo` |
+| `ac_list_modes` - VR/monitor setups and the active one | `ac_set_mode`, `ac_switch_mode` - CSP + video preset together |
+| `ac_crash_report` - last crash: AC stack, CSP fatal lines, track, dump | |
 
-Content Manager does not watch these files, so an open CM may show old values until it reloads.
-With AC running, most changes apply on the next session.
+Content Manager does not watch these files, so an open CM may show old values and write them back over a change;
+every write returns a `warning` while CM (or AC) is open. With AC running, most changes apply on the next session.
+
+**Modes.** VR and monitor need different CSP options (OpenXR, VRS), so switching only the video preset can leave
+VR-only CSP settings active on a monitor and crash the game while loading the track. `ac_set_mode("vr", csp_preset,
+video_preset)` stores the pair in `modes.json` in the data folder; `ac_switch_mode("vr")` applies both, refuses while AC
+is running and changes nothing if either preset is missing.
+
+**Mod install.** `.7z` and `.rar` need [7-Zip](https://www.7-zip.org/); `.zip` and extracted folders work without it.
+Archive entries that would land outside the game folder are refused, and executables/scripts are never copied.
 
 ## pimax-mcp
 

@@ -10,7 +10,7 @@ keep a backup, measure, and roll back if it got worse.
 
 | Server | What it does |
 |---|---|
-| **`ac-config-mcp`** | Reads and edits **Assetto Corsa**, **Custom Shaders Patch** and **Content Manager** configuration: `video.ini`, CSP overrides, Pure config, CM video/CSP presets, post-processing filters, Python/Lua apps, mod install from a zip. Every write is backed up and undoable. |
+| **`ac-config-mcp`** | Reads and edits **Assetto Corsa**, **Custom Shaders Patch** and **Content Manager** configuration: `video.ini`, CSP overrides, Pure config, CM video/CSP presets, post-processing filters, Python/Lua apps, VR/monitor modes, crash reports, mod install from .zip/.7z/.rar. Every write is backed up and undoable. |
 | **`pimax-mcp`** | Reads and adjusts a **Pimax** headset through the official Pimax Play CLI, and parses the Pimax runtime logs for what the CLI does not show: the render settings actually in effect per game, and per-session app/compositor FPS with missed, stale and discarded frames. |
 | **`shakeit-mcp`** | Audits **SimHub ShakeIt** haptics (bass shakers and motor outputs such as Arduino, Fanatec or Simagic, and a SimParts belt): the same event on several devices, continuous effects stacked on one shaker, gain headroom, effects that are on but routed nowhere. Read-only. |
 
@@ -26,7 +26,7 @@ change at a time on the real files without you losing track.
 - **`ac_undo`** restores any backup, and backs up the current state first, so undo is undoable.
 - **Surgical edits**: comments, BOM and CRLF line endings survive; only the key you set changes.
 - **Fenced paths**: known roots and text extensions only. No `..`, no executables, no arbitrary files.
-- **Mod install is a dry run by default**, refuses zip-slip paths, never copies `.exe/.dll/.bat/.ps1/...`,
+- **Mod install is a dry run by default**, refuses archive entries that escape the game folder, never copies `.exe/.dll/.bat/.ps1/...`,
   and refuses to install while the game is open.
 - **Pimax changes need `confirm=True`**, which the model is told to pass only after you approve, against a closed list.
 - **Read-only mode**: `AC_CONFIG_MCP_READ_ONLY=1` / `PIMAX_MCP_READ_ONLY=1` and the write tools are not even registered.

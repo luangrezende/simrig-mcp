@@ -9,9 +9,10 @@ from simrig_mcp.acconfig.store import AcConfig
 class FakeProcesses:
     def __init__(self) -> None:
         self.ac_running = False
+        self.cm_running = False
 
     def __call__(self) -> dict[str, bool]:
-        return {"assetto_corsa_running": self.ac_running, "content_manager_running": False}
+        return {"assetto_corsa_running": self.ac_running, "content_manager_running": self.cm_running}
 
 
 @pytest.fixture

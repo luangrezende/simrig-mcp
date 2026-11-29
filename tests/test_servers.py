@@ -13,9 +13,10 @@ def tool_names(server) -> set[str]:
 def test_acconfig_tools_and_read_only_mode(config: AcConfig) -> None:
     full = tool_names(build_acconfig(config, read_only=False))
     read_only = tool_names(build_acconfig(config, read_only=True))
-    assert {"ac_status", "ac_read", "ac_set", "ac_undo", "ac_install_mod"} <= full
-    assert "ac_read" in read_only and "ac_csp_doc" in read_only
-    assert not {"ac_set", "ac_set_many", "ac_write_text", "ac_install_mod", "ac_undo"} & read_only
+    assert {"ac_status", "ac_read", "ac_set", "ac_undo", "ac_install_mod", "ac_switch_mode", "ac_set_mode"} <= full
+    assert {"ac_read", "ac_csp_doc", "ac_list_modes", "ac_crash_report"} <= read_only
+    writes = {"ac_set", "ac_set_many", "ac_write_text", "ac_install_mod", "ac_undo", "ac_switch_mode", "ac_set_mode"}
+    assert not writes & read_only
 
 
 def test_tool_schema_hides_self(config: AcConfig) -> None:
