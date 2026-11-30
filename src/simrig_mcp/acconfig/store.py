@@ -13,9 +13,63 @@ import zipfile
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field
+from typing_extensions import NotRequired, TypedDict
 
 from . import ini
 from .paths import AcPaths
+
+FileId = Annotated[str, Field(description=(
+    "File as '<root>/<relative path>'. Roots: cfg (Documents/Assetto Corsa/cfg), ext (CSP user overrides), "
+    "pure (Pure config), sys (game system/cfg, incl. ppfilters), apps (game apps), extcfg (extension/config-ext), "
+    "acroot (only opencomposite.ini). Example: 'ext/vr_tweaks.ini'."))]
+RootName = Annotated[str, Field(description="One root: cfg, ext, pure, sys, acroot or extcfg; '' lists all of them.")]
+Section = Annotated[str, Field(description="INI section without brackets, e.g. 'OPENXR_TWEAKS'; '' for keys before "
+                                           "the first section.")]
+SectionFilter = Annotated[str, Field(description="Only this section, e.g. 'VIDEO'; '' = every section.")]
+Key = Annotated[str, Field(description="INI key, e.g. 'EYE_TRACKING'.")]
+KeyFilter = Annotated[str, Field(description="Only this key, e.g. 'EYE_TRACKING'; '' = every key in scope.")]
+Value = Annotated[str, Field(description="New value exactly as written after '=', e.g. '1' or 'OPENVR'.")]
+CspModule = Annotated[str, Field(description="CSP module, i.e. the .ini name under extension/config with or without "
+                                             "'.ini', e.g. 'vr_tweaks' or 'graphics_adjustments'.")]
+VideoPresetName = Annotated[str, Field(description="Content Manager video preset name without extension, as listed by "
+                                                   "ac_list_presets, e.g. 'Pimax VR'.")]
+CspPresetName = Annotated[str, Field(description="Content Manager CSP preset name without extension, as listed by "
+                                                 "ac_list_presets.")]
+ModeName = Annotated[str, Field(description="Mode name, e.g. 'vr' or 'monitor'.")]
+BackupName = Annotated[str, Field(description="Backup folder name from ac_list_backups, e.g. '20261128-230442-777989'; "
+                                              "'' = the most recent backup.")]
+BackupLimit = Annotated[int, Field(description="How many backups to return, newest first (minimum 1).")]
+MaxChars = Annotated[int, Field(description="Maximum characters of content returned.")]
+CheckOnline = Annotated[bool, Field(description="true also asks acstuff.club for the latest and recommended CSP "
+                                                "(network); false stays offline.")]
+ContentKind = Annotated[Literal["cars", "tracks"], Field(description="What to list: 'cars' or 'tracks'.")]
+ContentFilter = Annotated[str, Field(description="Case-insensitive text matched against folder id, name, brand or "
+                                                 "layout name, e.g. 'gt3'; '' = everything.")]
+ContentLimit = Annotated[int, Field(description="Maximum items returned; 'total' still counts every match.")]
+PythonApp = Annotated[str, Field(description="Folder name under apps/python, as listed by ac_list_apps, "
+                                             "e.g. 'helicorsa'.")]
+AppActive = Annotated[bool, Field(description="true enables the app, false disables it.")]
+PpFilterName = Annotated[str, Field(description="Filter name without '.ini', as listed by ac_list_pp_filters.")]
+FileContent = Annotated[str, Field(description="Full new content of the file.")]
+OldSnippet = Annotated[str, Field(description="Exact text to replace; must occur exactly once in the file.")]
+NewSnippet = Annotated[str, Field(description="Text that replaces the snippet.")]
+ModSource = Annotated[str, Field(description="Full path to a downloaded .zip/.7z/.rar or an extracted folder, "
+                                             "e.g. 'C:/Users/me/Downloads/mod.zip'.")]
+DryRun = Annotated[bool, Field(description="true (default) only returns the install plan; false installs.")]
+
+
+class IniChange(TypedDict):
+    file: FileId
+    section: NotRequired[Section]
+    key: Key
+    value: Annotated[str | int | float, Field(description="New value, e.g. '1' or 'OPENVR'.")]
+
+
+Changes = Annotated[list[IniChange], Field(description="Changes to apply together; section may be omitted for keys "
+                                                       "before the first section.")]
 
 ACROOT_FILES = {"opencomposite.ini"}
 TEXT_SUFFIXES = {".ini", ".txt", ".lut", ".lua", ".py", ".json", ".cfg"}
@@ -153,14 +207,19 @@ class AcConfig:
     # ---------- read ----------
 
     def status(self) -> dict:
-        """Whether AC and Content Manager are running, the file roots, and the last recorded changes."""
+        """Check whether Assetto Corsa and Content Manager are running, where each file root points on this PC and the
+        last 5 recorded changes. Call it first in a session or before a write: AC open means most changes apply next
+        session, CM open means CM may write its own values back. For full backup history use ac_list_backups; for file
+        names use ac_list_files."""
         log = self.paths.changes_log
         last = log.read_text(encoding="utf-8").splitlines()[-5:] if log.exists() else []
         return {**self._running(), "roots": {k: str(v) for k, v in self.paths.roots.items()},
                 "backups": str(self.paths.backups), "last_changes": [json.loads(line) for line in last]}
 
-    def list_files(self, root: str = "") -> dict:
-        """Editable .ini files per root (cfg | ext | pure | sys | acroot | extcfg). Empty root = all, top level only."""
+    def list_files(self, root: RootName = "") -> dict:
+        """List the editable .ini files at the top level of each file root, i.e. the ids ac_read and ac_set accept. Use
+        it when you don't know a file's name. Scripts and ppfilter files are read with ac_read_text; cars and tracks
+        are listed by ac_list_content."""
         result = {}
         for prefix, base in self.paths.roots.items():
             if (root and prefix != root) or (not root and prefix == "apps"):
@@ -171,8 +230,11 @@ class AcConfig:
             result[prefix] = files
         return result
 
-    def read(self, file: str, section: str = "") -> dict:
-        """Read an ini as values, e.g. 'cfg/video.ini', 'ext/extra_fx.ini', 'pure/pure_config.ini'. section filters one."""
+    def read(self, file: FileId, section: SectionFilter = "") -> dict:
+        """Read an INI file as parsed values {section: {key: value}}, inline comments stripped. Use it to check current
+        settings before ac_set. For the raw text (scripts, Lua, comments that matter) use ac_read_text; for CSP's
+        default value and documentation of an option use ac_csp_doc. Returns ok=false with the path if the file does
+        not exist (CSP writes override files only after the first change)."""
         path = self.resolve(file)
         if not path.exists():
             return {"ok": False, "error": f"not found: {path}"}
@@ -181,9 +243,10 @@ class AcConfig:
             return {"ok": True, "file": file, "section": section, "values": data.get(section)}
         return {"ok": True, "file": file, "values": data}
 
-    def csp_doc(self, module: str, section: str = "", key: str = "") -> dict:
-        """Default value and inline docs of a CSP option, read from CSP's shipped config, plus the user's override
-        (e.g. module='vr_tweaks', section='OPENXR_TWEAKS', key='EYE_TRACKING'). Without key: the whole section."""
+    def csp_doc(self, module: CspModule, section: SectionFilter = "", key: KeyFilter = "") -> dict:
+        """Look up Custom Shaders Patch options: the default line with its inline doc comment from CSP's shipped config,
+        plus the value you override in ext/<module>.ini, if any. Use it before changing a CSP option you are unsure
+        about; ac_read shows only what is set, not defaults or docs. Returns at most 200 matching lines."""
         name = f"{module.removesuffix('.ini')}.ini"
         path = self.paths.csp_defaults / name
         if not path.exists():
@@ -207,13 +270,16 @@ class AcConfig:
                 "user_override": {s: v for s, v in user.items() if not section or s == section}}
 
     def list_presets(self) -> dict:
-        """Content Manager presets: video (.cmpreset) and CSP (.ini)."""
+        """List Content Manager presets by name: video presets (.cmpreset) and CSP presets (.ini). Use the names with
+        ac_apply_video_preset, ac_apply_csp_preset or ac_set_mode. To see what a video preset contains use
+        ac_read_video_preset; for the named VR/monitor pairs use ac_list_modes."""
         return {"video": sorted(p.stem for p in self.paths.video_presets.glob("*.cmpreset")),
                 "csp": sorted(p.stem for p in self.paths.csp_presets.glob("*.ini"))}
 
     def crash_report(self) -> dict:
-        """What went wrong in the last session: the 'CRASH in' stack from the AC log, CSP fatal lines, the track being
-        loaded and the newest crash dump in Documents/Assetto Corsa/logs. Read only."""
+        """Explain why the last session crashed: the 'CRASH in' stack from the AC log, CSP fatal lines, the count of CSP
+        warnings, the track being loaded and the newest crash dump in Documents/Assetto Corsa/logs. Use it right after
+        AC crashes or closes while loading; to see which settings changed recently use ac_diff."""
         logs = self.paths.documents_cfg.parent / "logs"
 
         def lines(name: str) -> list[str]:
@@ -231,18 +297,22 @@ class AcConfig:
                 "last_track": tracks[-1] if tracks else None,
                 "latest_dump": dumps[-1].name if dumps else None, "logs": str(logs)}
 
-    def read_video_preset(self, name: str) -> dict:
-        """The video.ini stored inside a Content Manager video preset."""
+    def read_video_preset(self, name: VideoPresetName) -> dict:
+        """Show the video.ini values stored inside one Content Manager video preset, as {section: {key: value}}, without
+        applying it. Use it to compare a preset with the current cfg/video.ini (ac_read) before ac_apply_video_preset.
+        Returns the available names if the preset is not found."""
         path = self.paths.video_presets / f"{name}.cmpreset"
         if not path.exists():
             return {"ok": False, "error": "preset not found", "available": self.list_presets()["video"]}
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         return {"ok": True, "video": ini.parse(data.get("VideoData", "").splitlines())}
 
-    def versions(self, check_online: bool = False) -> dict:
-        """Installed versions: CSP, every WeatherFX implementation (Pure Gamma/LCS, Sol...) and CSP Lua apps
-        (ppfilter apps like Exilitay Realism). check_online=True also reads acstuff.club for the latest and
-        recommended CSP and says whether an update is available."""
+    def versions(self, check_online: CheckOnline = False) -> dict:
+        """Report installed versions: CSP, every WeatherFX implementation (Pure Gamma/LCS, Sol...) and CSP Lua apps
+        (ppfilter apps like Exilitay Realism). Use it before ac_install_mod to know what is already there; Python apps
+        and their on/off state are in ac_list_apps. With check_online=True it also reads acstuff.club (network) for the
+        latest and recommended CSP and sets update_available; on a network error it adds online_error instead of
+        failing."""
         ext = self.paths.ac_root / "extension"
         manifest = ext / "config" / "data_manifest.ini"
         installed = ini.parse(ini.load(manifest)[0]).get("VERSION", {}).get("SHADERS_PATCH") if manifest.exists() else None
@@ -264,7 +334,9 @@ class AcConfig:
         return {"ok": True, "csp": csp, "weather": weather, "lua_apps": self.list_apps()["lua"]}
 
     def list_apps(self) -> dict:
-        """AC apps: Python (apps/python, active per cfg/python.ini) and CSP Lua apps (apps/lua)."""
+        """List installed AC apps: Python apps with whether each is enabled in cfg/python.ini, and CSP Lua apps with the
+        name and version from their manifest. Use it to get the folder name ac_set_python_app needs; Lua apps have no
+        on/off switch here (CSP manages them in game). Cars and tracks are listed by ac_list_content."""
         py_ini = self.paths.roots["cfg"] / "python.ini"
         py_state = ini.parse(ini.load(py_ini)[0]) if py_ini.exists() else {}
         apps_dir = self.paths.ac_root / "apps"
@@ -278,9 +350,11 @@ class AcConfig:
                 lua.append({"app": d.name, "name": about.get("NAME"), "version": about.get("VERSION")})
         return {"python": python, "lua": lua}
 
-    def list_content(self, kind: str = "cars", filter: str = "", limit: int = 100) -> dict:
-        """Installed cars or tracks (kind='cars' | 'tracks'), filtered by id, name or brand (case-insensitive).
-        Cars: name, brand, class, version and how many saved setups they have. Tracks: each layout with its length."""
+    def list_content(self, kind: ContentKind = "cars", filter: ContentFilter = "", limit: ContentLimit = 100) -> dict:
+        """List installed cars or tracks from content/. Cars: folder id, name, brand, class, version and how many saved
+        setups (Documents/Assetto Corsa/setups, excluding last.ini). Tracks: folder id, country and each layout with
+        its name and length. Use it to find the exact folder id of a car or track; apps are listed by ac_list_apps.
+        Local files only, no network."""
         if kind not in {"cars", "tracks"}:
             return {"ok": False, "error": "kind must be 'cars' or 'tracks'"}
         base = self.paths.ac_root / "content" / kind
@@ -312,13 +386,18 @@ class AcConfig:
                 "layouts": [{"layout": layout, "name": ui.get("name"), "length_m": ui.get("length")} for layout, ui in uis]}
 
     def list_pp_filters(self) -> dict:
-        """Post-processing filters available (system/cfg/ppfilters) and the one active in video.ini."""
+        """List the post-processing filters installed in system/cfg/ppfilters and the one active in cfg/video.ini. Use it
+        to pick a valid name for ac_set_pp_filter; a filter's own settings are readable with
+        ac_read_text('sys/ppfilters/<name>.ini')."""
         video = self.paths.roots["cfg"] / "video.ini"
         active = ini.parse(ini.load(video)[0]).get("POST_PROCESS", {}).get("FILTER") if video.exists() else None
         return {"active": active, "available": sorted(p.stem for p in self.paths.ppfilters.glob("*.ini"))}
 
-    def read_text(self, file: str, max_chars: int = 20000) -> dict:
-        """Read a text/script file, e.g. 'apps/lua/MyApp/MyApp.lua' or 'sys/ppfilters/pureVR.ini'."""
+    def read_text(self, file: FileId, max_chars: MaxChars = 20000) -> dict:
+        """Read an allowed text file verbatim, comments and formatting kept: Lua/Python app scripts, ppfilter files, or
+        INI files whose comments matter. Use it before ac_replace_text, whose snippet must match this text exactly;
+        for parsed INI values prefer ac_read. Allowed: .ini .txt .lut .lua .py .json .cfg. Returns the line count and
+        truncated=true when cut at max_chars."""
         path = self.resolve(file)
         if not path.exists():
             return {"ok": False, "error": f"not found: {path}"}
@@ -326,8 +405,10 @@ class AcConfig:
         text = "\n".join(lines)
         return {"ok": True, "file": file, "lines": len(lines), "content": text[:max_chars], "truncated": len(text) > max_chars}
 
-    def list_backups(self, limit: int = 10) -> list[dict]:
-        """Most recent backups made by this server, newest first."""
+    def list_backups(self, limit: BackupLimit = 10) -> list[dict]:
+        """List the most recent backups this server made before each write, newest first: folder name, reason (e.g.
+        'apply csp preset VR') and the files it holds. Use it to pick a backup for ac_diff (what changed since) or
+        ac_undo (restore it)."""
         out = []
         for d in self._backup_dirs()[: max(1, limit)]:
             manifest = d / "manifest.json"
@@ -335,9 +416,11 @@ class AcConfig:
             out.append({"backup": d.name, "reason": m.get("reason"), "files": [f["original"] for f in m.get("files", [])]})
         return out
 
-    def diff(self, backup: str = "") -> dict:
-        """What changed since a backup (empty = the most recent; names from ac_list_backups), key by key for .ini
-        and presets, line by line for other files. Read only: use it before ac_undo to see what undo would revert."""
+    def diff(self, backup: BackupName = "") -> dict:
+        """Show what changed since a backup: key by key for .ini files and video presets, as a unified diff for other
+        files, with a status per file (changed, unchanged, created, deleted). Read only. Use it before ac_undo to see
+        what undo would revert, or to answer 'what did we change since it worked'; backup names come from
+        ac_list_backups."""
         dirs = self._backup_dirs()
         if not dirs:
             return {"ok": False, "error": "no backups"}
@@ -366,26 +449,32 @@ class AcConfig:
 
     # ---------- write ----------
 
-    def set(self, file: str, section: str, key: str, value: str) -> dict:
-        """Set one key in an ini (backup + log). section='' for files without sections.
+    def set(self, file: FileId, section: Section, key: Key, value: Value) -> dict:
+        """Change one key in an INI file, keeping comments, spacing and line endings; adds the key, or the section, if
+        missing. The file is backed up and the change logged first, so ac_undo reverts it. For several keys use
+        ac_set_many (one backup); for non-INI text use ac_replace_text. Returns before/after and a warning when AC or
+        Content Manager is open.
+
         Example: ac_set('ext/vr_tweaks.ini', 'OPENXR_TWEAKS', 'EYE_TRACKING', '1')."""
         return self.set_many([{"file": file, "section": section, "key": key, "value": value}])
 
-    def set_many(self, changes: list[dict]) -> dict:
-        """Several changes with a single backup. changes: [{file, section, key, value}, ...]."""
-        by_path: dict[Path, list[dict]] = {}
+    def set_many(self, changes: Changes) -> dict:
+        """Apply several INI key changes with a single backup, so one ac_undo reverts all of them. Use it instead of
+        repeated ac_set when changes belong together (e.g. one VR tweak touching two files). Files are written only
+        where a value actually changes; returns before/after per key, or unchanged=true when nothing changed."""
+        by_path: dict[Path, list[IniChange]] = {}
         for c in changes:
             by_path.setdefault(self.resolve(c["file"]), []).append(c)
         planned: dict[Path, tuple[list[str], ini.TextFormat]] = {}
         results = []
         for path, items in by_path.items():
             lines, fmt = ini.load(path)
-            for c in items:
-                value = str(c["value"])
-                lines, old = ini.set_key(lines, c.get("section", ""), c["key"], value)
+            for item in items:
+                value = str(item["value"])
+                lines, old = ini.set_key(lines, item.get("section", ""), item["key"], value)
                 if old != value:
                     planned[path] = (lines, fmt)
-                results.append({"file": c["file"], "section": c.get("section", ""), "key": c["key"],
+                results.append({"file": item["file"], "section": item.get("section", ""), "key": item["key"],
                                 "before": old, "after": value, "changed": old != value})
         if not planned:
             return {"ok": True, "changes": results, "unchanged": True}
@@ -395,8 +484,10 @@ class AcConfig:
         self._log({"action": "set", "changes": [r for r in results if r["changed"]], "backup": backup})
         return {"ok": True, "changes": results, "backup": backup, "warning": self._warning()}
 
-    def apply_video_preset(self, name: str) -> dict:
-        """Apply a Content Manager video preset (writes cfg/video.ini the way CM does). Backup first."""
+    def apply_video_preset(self, name: VideoPresetName) -> dict:
+        """Overwrite cfg/video.ini with a Content Manager video preset, the way CM applies it (resolution, camera/VR
+        mode, filter). video.ini is backed up first. When switching between VR and monitor prefer ac_switch_mode,
+        which also applies the matching CSP preset; mixing the two can crash AC while loading."""
         path = self.paths.video_presets / f"{name}.cmpreset"
         if not path.exists():
             return {"ok": False, "error": "preset not found", "available": self.list_presets()["video"]}
@@ -407,8 +498,10 @@ class AcConfig:
         self._log({"action": "apply_video_preset", "preset": name, "backup": backup})
         return {"ok": True, "preset": name, "backup": backup, "warning": self._warning()}
 
-    def save_video_preset(self, name: str) -> dict:
-        """Save the current cfg/video.ini as a Content Manager video preset."""
+    def save_video_preset(self, name: VideoPresetName) -> dict:
+        """Save the current cfg/video.ini as a Content Manager video preset, creating it or overwriting a preset with the
+        same name (the old one is backed up). Use it to keep a working setup before experimenting;
+        ac_apply_video_preset loads it back."""
         lines, _ = ini.load(self.paths.roots["cfg"] / "video.ini")
         target = self.paths.video_presets / f"{name}.cmpreset"
         backup = self._backup([target], f"save video preset {name}")
@@ -433,8 +526,10 @@ class AcConfig:
                 current[1].append(s)
         return modules
 
-    def apply_csp_preset(self, name: str) -> dict:
-        """Apply a Content Manager CSP preset: rewrites the ext/*.ini overrides of the modules it covers. Backup first."""
+    def apply_csp_preset(self, name: CspPresetName) -> dict:
+        """Apply a Content Manager CSP preset: rewrites the ext/*.ini override of every module the preset covers, leaving
+        other modules alone. The touched files are backed up first. For VR/monitor switching prefer ac_switch_mode,
+        which applies the matching video preset too."""
         path = self.paths.csp_presets / f"{name}.ini"
         if not path.exists():
             return {"ok": False, "error": "preset not found", "available": self.list_presets()["csp"]}
@@ -451,8 +546,10 @@ class AcConfig:
         self._log({"action": "apply_csp_preset", "preset": name, "modules": sorted(modules), "backup": backup})
         return {"ok": True, "preset": name, "modules": sorted(modules), "backup": backup, "warning": self._warning()}
 
-    def save_csp_preset(self, name: str) -> dict:
-        """Save the current CSP overrides (ext/*.ini) as a Content Manager CSP preset."""
+    def save_csp_preset(self, name: CspPresetName) -> dict:
+        """Save the current CSP overrides (every ext/*.ini with settings) as a Content Manager CSP preset, creating it or
+        overwriting one with the same name (the old one is backed up). Use it to snapshot a working CSP setup before
+        trying changes, or to pair it with a video preset in ac_set_mode. The game config itself is not touched."""
         affected, body = [], []
         for override in sorted(self.paths.roots["ext"].glob("*.ini")):
             sections = [(s, kv) for s, kv in ini.parse_sections(ini.load(override)[0])
@@ -500,13 +597,16 @@ class AcConfig:
         return None
 
     def list_modes(self) -> dict:
-        """Named setups (e.g. 'vr', 'monitor'), each a Content Manager CSP preset + video preset applied together.
-        'current' is the mode whose video preset matches cfg/video.ini right now (None if no mode matches)."""
+        """List the named setups (e.g. 'vr', 'monitor'), each a Content Manager CSP preset + video preset that must be
+        applied together. 'current' is the mode whose video preset matches cfg/video.ini right now (None if none
+        matches). Use it before ac_switch_mode to get a valid name; define modes with ac_set_mode."""
         modes = self._load_modes()
         return {"ok": True, "modes": modes, "current": self._current_mode(modes), "file": str(self._modes_path)}
 
-    def set_mode(self, mode: str, csp_preset: str, video_preset: str) -> dict:
-        """Save or update a named mode: the CSP preset and video preset that must always be switched together."""
+    def set_mode(self, mode: ModeName, csp_preset: CspPresetName, video_preset: VideoPresetName) -> dict:
+        """Define or update a named setup (e.g. 'vr', 'monitor') as a CSP preset + video preset pair, stored in
+        modes.json in this server's data folder (backed up). Nothing is applied; run ac_switch_mode for that. Both
+        presets must exist (ac_list_presets), otherwise nothing is saved."""
         missing = self._missing_presets(csp_preset, video_preset)
         if missing:
             return {"ok": False, "error": "not found: " + ", ".join(missing), "available": self.list_presets()}
@@ -518,10 +618,11 @@ class AcConfig:
         self._log({"action": "set_mode", "mode": mode, **modes[mode], "backup": backup})
         return {"ok": True, "mode": mode, **modes[mode], "backup": backup}
 
-    def switch_mode(self, mode: str) -> dict:
+    def switch_mode(self, mode: ModeName) -> dict:
         """Switch between setups (e.g. VR <-> monitor) by applying the mode's CSP preset and video preset together.
-        Applying only one of them can leave VR-only CSP options (OpenXR, VRS) active on a monitor, which may crash
-        the game while loading. Refuses while Assetto Corsa is running; nothing changes if a preset is missing."""
+        Applying only one of them can leave VR-only CSP options (OpenXR, VRS) active on a monitor, which may crash the
+        game while loading. Refuses while Assetto Corsa is running; nothing changes if a preset is missing. Both files
+        are backed up, so ac_undo reverts each."""
         modes = self._load_modes()
         if mode not in modes:
             return {"ok": False, "error": f"unknown mode '{mode}'", "available": sorted(modes)}
@@ -536,20 +637,27 @@ class AcConfig:
         return {"ok": csp["ok"] and video["ok"], "mode": mode, **pair,
                 "backups": [csp.get("backup"), video.get("backup")], "warning": self._warning()}
 
-    def set_python_app(self, app: str, active: bool) -> dict:
-        """Enable or disable an AC Python app (cfg/python.ini [APP] ACTIVE)."""
+    def set_python_app(self, app: PythonApp, active: AppActive) -> dict:
+        """Turn an AC Python app on or off via ACTIVE in cfg/python.ini (backup + log, undoable); takes effect next
+        session. app is the folder name from ac_list_apps; if it is not installed nothing changes and the installed
+        names are returned. Lua apps are managed by CSP in game, not here."""
         if not (self.paths.ac_root / "apps" / "python" / app).is_dir():
             return {"ok": False, "error": "app not found", "apps": [a["app"] for a in self.list_apps()["python"]]}
         return self.set("cfg/python.ini", app.upper(), "ACTIVE", "1" if active else "0")
 
-    def set_pp_filter(self, name: str) -> dict:
-        """Switch the active post-processing filter (video.ini [POST_PROCESS] FILTER), e.g. a VR-specific one."""
+    def set_pp_filter(self, name: PpFilterName) -> dict:
+        """Set the active post-processing filter, [POST_PROCESS] FILTER in cfg/video.ini (backup + log, undoable). The
+        filter must exist in system/cfg/ppfilters (ac_list_pp_filters), otherwise nothing changes and the available
+        names are returned. Video presets carry their own filter, so a later ac_apply_video_preset or ac_switch_mode
+        replaces it; ac_save_video_preset keeps it."""
         if not (self.paths.ppfilters / f"{name}.ini").exists():
             return {"ok": False, "error": "filter not found", "available": self.list_pp_filters()["available"]}
         return self.set("cfg/video.ini", "POST_PROCESS", "FILTER", name)
 
-    def write_text(self, file: str, content: str) -> dict:
-        """Replace the whole content of a text/script file (creates it if missing). Backup + log."""
+    def write_text(self, file: FileId, content: FileContent) -> dict:
+        """Replace the entire content of a text or script file, creating it if missing; the file's BOM and line endings
+        are kept. The old file is backed up first (undoable). Use it for new files or full rewrites; to change one INI
+        key use ac_set, to change one snippet use ac_replace_text, which leaves the rest untouched."""
         path = self.resolve(file)
         fmt = ini.load(path)[1]
         backup = self._backup([path], f"write_text {file}")
@@ -557,8 +665,10 @@ class AcConfig:
         self._log({"action": "write_text", "file": file, "chars": len(content), "backup": backup})
         return {"ok": True, "file": str(path), "backup": backup, "warning": self._warning()}
 
-    def replace_text(self, file: str, old: str, new: str) -> dict:
-        """Replace one exact, unique snippet inside a text/script file. Backup + log."""
+    def replace_text(self, file: FileId, old: OldSnippet, new: NewSnippet) -> dict:
+        """Replace one exact snippet in a text or script file, leaving everything else as it was. Fails without writing
+        if the snippet appears 0 or 2+ times, so read the file with ac_read_text first and include enough context to
+        be unique. Backup + log, undoable. For INI keys ac_set is simpler."""
         path = self.resolve(file)
         lines, fmt = ini.load(path)
         text = "\n".join(lines)
@@ -625,11 +735,12 @@ class AcConfig:
             return f"7-Zip failed to extract: {done.stderr.strip()[:200]}"
         return None
 
-    def install_mod(self, zip_path: str, dry_run: bool = True) -> dict:
+    def install_mod(self, zip_path: ModSource, dry_run: DryRun = True) -> dict:
         """Install an already-downloaded mod (CSP/Pure-style folders, ppfilters, apps, cars, tracks) from a .zip, .7z,
-        .rar or an already-extracted folder. dry_run=True only shows the plan. Real install: AC must be closed; every
-        overwritten file is backed up and undo() restores them and removes files that did not exist. Executables and
-        scripts are never copied. .7z/.rar need 7-Zip installed."""
+        .rar or an extracted folder. dry_run=True only shows the plan: files, overwrites and skipped entries. Real
+        install: AC must be closed; every overwritten file is backed up, and ac_undo restores them and removes files
+        that did not exist. Executables and scripts are never copied; entries escaping the game folder are refused.
+        .7z/.rar need 7-Zip installed."""
         src = Path(zip_path)
         if not (src.is_dir() or (src.is_file() and src.suffix.lower() in ARCHIVE_SUFFIXES)):
             return {"ok": False, "error": "give an existing .zip/.7z/.rar or an extracted folder"}
@@ -670,8 +781,10 @@ class AcConfig:
             return []
         return sorted((d for d in self.paths.backups.iterdir() if d.is_dir()), reverse=True)
 
-    def undo(self, backup: str = "") -> dict:
-        """Restore a backup (empty = the most recent). The current state is backed up first, so undo is undoable."""
+    def undo(self, backup: BackupName = "") -> dict:
+        """Restore the files of a backup (empty = the most recent): copies them back and deletes files that did not exist
+        at that point (e.g. from ac_install_mod). The current state is backed up first, so undo is undoable. Use
+        ac_diff first to see what will be reverted; names come from ac_list_backups."""
         dirs = self._backup_dirs()
         if not dirs:
             return {"ok": False, "error": "no backups"}

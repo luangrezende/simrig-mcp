@@ -1,4 +1,5 @@
 import inspect
+import re
 from collections.abc import Callable
 
 try:
@@ -16,14 +17,15 @@ def env_flag(value: str | None) -> bool:
 def add_tool(server: FastMCP, fn: Callable, name: str, *, read_only: bool, destructive: bool = False,
              open_world: bool = False) -> None:
     """Register fn with MCP tool hints, so clients can tell a read from a change. Older mcp: plain registration."""
+    description = re.sub(r"(?<!\n)\n(?!\n)", " ", inspect.getdoc(fn) or "")
     try:
         from mcp.types import ToolAnnotations
     except ImportError:
-        server.tool(name=name)(fn)
+        server.tool(name=name, description=description)(fn)
         return
     if "annotations" not in inspect.signature(server.tool).parameters:
-        server.tool(name=name)(fn)
+        server.tool(name=name, description=description)(fn)
         return
     hints = ToolAnnotations.model_validate({"readOnlyHint": read_only, "destructiveHint": destructive and not read_only,
                                             "openWorldHint": open_world})
-    server.tool(name=name, annotations=hints)(fn)
+    server.tool(name=name, description=description, annotations=hints)(fn)

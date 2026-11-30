@@ -9,9 +9,21 @@ import subprocess
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field
 
 from ..compat import FastMCP, add_tool, env_flag
 from . import audit as A
+
+Device = Annotated[Literal["bass", "motors"], Field(description="'bass' = bass shakers (sound outputs), 'motors' = "
+                                                                "vibration motors (Arduino, Fanatec, belt...).")]
+ProfileRef = Annotated[str, Field(description="Profile name or id, as listed by shakeit_profiles.")]
+GameName = Annotated[str, Field(description="SimHub game code whose last profile is set, e.g. 'assettocorsa', "
+                                            "'assettocorsacompetizione'.")]
+Confirm = Annotated[bool, Field(description="false (default) only previews; true applies, only after the user approved.")]
+BackupRef = Annotated[str, Field(description="Backup folder name from a previous shakeit_set_profile result; "
+                                             "'' = the most recent.")]
 
 DATA_DIR = Path(os.environ.get("SHAKEIT_MCP_HOME")
                 or Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "shakeit-mcp")
@@ -43,14 +55,16 @@ class ShakeItTools:
         return (self.common or A.default_common_dir()) / DEVICE_FILES[device]
 
     def shakeit_audit(self) -> dict:
-        """Audit the active ShakeIt profiles: events rendered by several devices (bass shakers, motors, belt),
-        stacked continuous effects, redundant effect pairs, gain headroom, filters and unrouted motor effects.
-        Read-only; reads SimHub's settings files, so SimHub does not need to be running."""
+        """Audit the active SimHub ShakeIt profiles for problems: the same event rendered by several devices (bass
+        shakers, motors, belt), stacked continuous effects, redundant effect pairs, gain headroom, filters and motor
+        effects routed nowhere. Use it first when vibration feels muddy or too strong; for the raw effect list use
+        shakeit_effects. Reads SimHub's settings files, so SimHub may stay closed."""
         return A.audit_dir(self.common)
 
-    def shakeit_effects(self, device: str = "bass") -> dict:
-        """Effects of the active profile for device 'bass' or 'motors': enabled, gain, filter, output type,
-        and for motors whether the effect is routed to an enabled channel."""
+    def shakeit_effects(self, device: Device = "bass") -> dict:
+        """List every effect of the active profile for one device: enabled, gain, filter, output type and, for motors,
+        whether it is routed to an enabled channel. Use it to inspect one device in detail; shakeit_audit gives the
+        cross-device findings and shakeit_outputs the routing table."""
         if device not in DEVICE_FILES:
             return {"ok": False, "error": "device must be 'bass' or 'motors'"}
         result = A.audit_dir(self.common)
@@ -59,14 +73,16 @@ class ShakeItTools:
         return {"ok": True, "profile": result[device]["profile"], "effects": result[device]["effects"]}
 
     def shakeit_outputs(self) -> dict:
-        """Bass shaker sound outputs (filters, latency mode, channels) and the motor routing table
-        (effect and wheel position -> motor channels with gain) for every motor output (Arduino, Fanatec, ...)."""
+        """Show where the vibration goes: bass shaker sound outputs (filters, latency mode, channels) and the motor
+        routing table (effect and wheel position -> motor channels with gain) for every motor output (Arduino,
+        Fanatec, ...). Use it when an effect is enabled but not felt; per-effect settings are in shakeit_effects."""
         common, s = self._settings()
         return {"ok": True, "source": str(common), "bass_outputs": A.bass_outputs(s["bass"], A.active_profile(s["bass"])),
                 "motor_routing": A.motor_routing(s["motors"], A.active_profile(s["motors"]))}
 
-    def shakeit_profiles(self, device: str = "bass") -> dict:
-        """ShakeIt profiles for device 'bass' or 'motors': name, id, whether it is active, and which games use it."""
+    def shakeit_profiles(self, device: Device = "bass") -> dict:
+        """List the ShakeIt profiles of one device: name, id, whether it is active and which games load it. Use it to get
+        a valid profile name or id for shakeit_set_profile."""
         if device not in DEVICE_FILES:
             return {"ok": False, "error": "device must be 'bass' or 'motors'"}
         path = self._file(device)
@@ -81,11 +97,13 @@ class ShakeItTools:
         return {"ok": True, "device": device, "active": next((p["name"] for p in profiles if p["active"]), None),
                 "profiles": profiles}
 
-    def shakeit_set_profile(self, device: str, profile: str, game: str = "assettocorsa", confirm: bool = False) -> dict:
-        """Make a ShakeIt profile (name or id) the active one for device 'bass' or 'motors' and the one SimHub loads
-        for `game`. SimHub must be closed: it keeps settings in memory and saves them on exit. Without confirm=True
-        it only shows what would change; pass confirm=True only after the user approved. Backed up; shakeit_undo
-        restores. Only activeProfileId and LastGameProfiles[game] change; the rest of the file is kept byte for byte."""
+    def shakeit_set_profile(
+            self, device: Device, profile: ProfileRef, game: GameName = "assettocorsa", confirm: Confirm = False
+    ) -> dict:
+        """Make a ShakeIt profile the active one for a device and the one SimHub loads for a game. SimHub must be closed
+        (it keeps settings in memory and saves them on exit). Without confirm=True it only shows what would change;
+        pass confirm=True only after the user approved. Only activeProfileId and LastGameProfiles[game] change, the
+        rest of the file is kept byte for byte, and the file is backed up so shakeit_undo restores it."""
         listing = self.shakeit_profiles(device)
         if not listing.get("ok"):
             return listing
@@ -132,9 +150,10 @@ class ShakeItTools:
                                 "backup": backup.name}, ensure_ascii=False) + "\n")
         return {"ok": True, **plan, "backup": backup.name}
 
-    def shakeit_undo(self, backup: str = "") -> dict:
-        """Restore a settings file saved by shakeit_set_profile (empty = the most recent backup). The current file is
-        backed up first, so undo is undoable. SimHub must be closed."""
+    def shakeit_undo(self, backup: BackupRef = "") -> dict:
+        """Restore a SimHub settings file saved by shakeit_set_profile (empty = the most recent backup). The current file
+        is backed up first, so undo is undoable. SimHub must be closed, otherwise nothing is restored. Use it when a
+        profile switch made things worse."""
         if self._simhub_running():
             return {"ok": False, "error": "close SimHub first: it would overwrite the restore when it exits"}
         dirs = sorted((d for d in self.backups.glob("*") if d.is_dir()), reverse=True) if self.backups.exists() else []

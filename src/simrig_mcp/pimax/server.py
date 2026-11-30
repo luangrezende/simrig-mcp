@@ -6,10 +6,27 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field
 
 from ..compat import FastMCP, add_tool, env_flag
 from . import logs
 from .cli import SETTINGS, PimaxCli
+
+LogsToRead = Annotated[int, Field(description="How many recent log files to scan (1-10); raise it for older sessions.")]
+ExeName = Annotated[str, Field(description="Game executable without '.exe' to pick its latest session, e.g. 'acs' for "
+                                           "Assetto Corsa; '' = any app.")]
+SessionPid = Annotated[int, Field(description="Process id of a specific session (see list_sessions); 0 = not used.")]
+ListSessions = Annotated[bool, Field(description="true returns the list of sessions by PID instead of one summary.")]
+SessionLabel = Annotated[str, Field(description="Name to save the session under, e.g. 'before vrs': letters, digits, "
+                                                "spaces, '.', '_' or '-', max 60.")]
+SessionRef = Annotated[str, Field(description="A label saved with pimax_save_session, a PID, or 'latest'.")]
+PimaxSetting = Annotated[Literal["quality", "brightness", "local_dimming", "overlay_scale", "eye_tracking"], Field(
+    description="Setting to change.")]
+PimaxValue = Annotated[str, Field(description="New value: quality auto|low|mid|high|custom, brightness 0-100, "
+                                              "local_dimming 0-100, overlay_scale 0.5-1.5, eye_tracking on|off.")]
+Confirm = Annotated[bool, Field(description="false (default) only previews; true applies, only after the user approved.")]
 
 DATA_DIR = Path(os.environ.get("PIMAX_MCP_HOME") or logs.LOCAL / "pimax-mcp")
 SESSION_LABEL = re.compile(r"^[\w .-]{1,60}$")
@@ -25,26 +42,36 @@ class PimaxTools:
         self.runtime_dir = runtime_dir
 
     def pimax_status(self) -> dict:
-        """Connection to Pimax Play, service and headset (name, connected)."""
+        """Check that Pimax Play, its service and the headset are connected (headset name, connected flag), through the
+        official Pimax Play CLI. Use it first when the headset seems absent; for a full diagnosis of what is broken
+        use pimax_doctor."""
         return self.cli.run(["status"])
 
     def pimax_doctor(self) -> dict:
-        """Pimax Play's own diagnostics (WebSocket, service, DLL, headset, USB, DisplayPort)."""
+        """Run Pimax Play's own diagnostics: WebSocket, service, DLL, headset, USB and DisplayPort checks, each with its
+        result. Use it when pimax_status says something is disconnected or the headset will not start; it only reads,
+        it changes nothing."""
         return self.cli.run(["doctor"])
 
     def pimax_settings(self) -> dict:
-        """Render quality, brightness, local dimming, overlay scale and eye-tracking status."""
+        """Read the headset settings the Pimax Play CLI exposes: render quality, brightness, local dimming, overlay scale
+        and eye-tracking status. Use it before pimax_set to know the current values; per-game render scale, FOV and
+        foveated settings are not here but in pimax_runtime_state."""
         return {name: self.cli.read_setting(name) for name in SETTINGS}
 
-    def pimax_runtime_state(self, logs_to_read: int = 3) -> dict:
-        """Per-app runtime settings in effect (render scale, FOV, foveated, quad views, smart smoothing, upscaling),
-        read from the PiService log. Shows what the CLI cannot. Read-only."""
+    def pimax_runtime_state(self, logs_to_read: LogsToRead = 3) -> dict:
+        """Show the per-app settings the Pimax runtime actually applied (render scale, FOV, foveated rendering, quad
+        views, smart smoothing, upscaling), read from the PiService log. Use it to confirm a game really got the
+        setting you chose in Pimax Play, which the CLI cannot show; for performance numbers use pimax_runtime_stats."""
         return logs.settings_state(self.piservice_log_dir, self.runtime_dir, max(1, min(logs_to_read, 10)))
 
-    def pimax_runtime_stats(self, exe: str = "", pid: int = 0, list_sessions: bool = False, logs_to_read: int = 3) -> dict:
-        """App and compositor FPS, missed/stale/discarded frames, GPU% and CPU% for one VR session, from the Pimax
-        compositor log. exe='acs' picks Assetto Corsa (run while the game is open or right after). list_sessions=True
-        lists sessions by PID. Read-only."""
+    def pimax_runtime_stats(
+            self, exe: ExeName = "", pid: SessionPid = 0, list_sessions: ListSessions = False, logs_to_read: LogsToRead = 3
+    ) -> dict:
+        """Measure one VR session from the Pimax compositor log: app and compositor FPS, missed/stale/discarded frames,
+        GPU% and CPU%. Use it while the game is open or right after; exe='acs' picks Assetto Corsa, list_sessions=True
+        lists the sessions by PID to pick one. To keep a session for later or compare two, use pimax_save_session and
+        pimax_compare."""
         return logs.runtime_stats(exe, pid, list_sessions, logs_to_read, self.runtime_dir)
 
     def _resolve_session(self, ref: str, logs_to_read: int) -> dict:
@@ -60,9 +87,13 @@ class PimaxTools:
                     "saved": sorted(p.stem for p in self.sessions_dir.glob("*.json"))}
         return {"ok": True, **json.loads(path.read_text(encoding="utf-8"))}
 
-    def pimax_save_session(self, label: str, exe: str = "", pid: int = 0, logs_to_read: int = 3) -> dict:
-        """Save the summary of one VR session under a label (e.g. 'before vrs'), so it can be compared later even
-        after the Pimax logs rotate. Picks the session like pimax_runtime_stats (exe='acs', pid, or the latest)."""
+    def pimax_save_session(
+            self, label: SessionLabel, exe: ExeName = "", pid: SessionPid = 0, logs_to_read: LogsToRead = 3
+    ) -> dict:
+        """Save the summary of one VR session under a label (e.g. 'before vrs') in this server's data folder, so
+        pimax_compare can use it after the Pimax logs rotate. The session is picked like pimax_runtime_stats (exe,
+        pid, or the latest). A label that already exists is overwritten. Only this server's own folder is written,
+        never Pimax settings."""
         if not SESSION_LABEL.match(label):
             return {"ok": False, "error": "label: letters, digits, spaces, '.', '_' or '-' (max 60)"}
         stats = logs.runtime_stats(exe, pid, False, logs_to_read, self.runtime_dir)
@@ -75,11 +106,11 @@ class PimaxTools:
                                                          encoding="utf-8")
         return {"ok": True, **record}
 
-    def pimax_compare(self, before: str, after: str = "latest", logs_to_read: int = 3) -> dict:
-        """Did a change help? Compares two VR sessions: each is a label saved with pimax_save_session, a PID, or
-        'latest'. Reports FPS mean and 1% low, % frames missed, stale frames per minute and GPU/CPU p95, with the
-        threshold each delta must pass, and a verdict (better, worse, mixed, no clear difference, inconclusive).
-        Read-only."""
+    def pimax_compare(self, before: SessionRef, after: SessionRef = "latest", logs_to_read: LogsToRead = 3) -> dict:
+        """Tell whether a change helped by comparing two VR sessions: FPS mean and 1% low, % frames missed, stale frames
+        per minute and GPU/CPU p95, each with the threshold its delta must pass, plus a verdict (better, worse, mixed,
+        no clear difference, inconclusive). Use it after a settings change and a new stint; save the 'before' session
+        first with pimax_save_session. Either session shorter than 60 s gives 'inconclusive'."""
         b = self._resolve_session(before, logs_to_read)
         if not b.get("ok"):
             return b
@@ -89,10 +120,11 @@ class PimaxTools:
         return {"ok": True, "before": {"label": b["label"], "pid": b["pid"]},
                 "after": {"label": a["label"], "pid": a["pid"]}, **logs.compare(b["summary"], a["summary"])}
 
-    def pimax_set(self, setting: str, value: str, confirm: bool = False) -> dict:
-        """Change one Pimax setting: quality (auto|low|mid|high|custom), brightness (0-100), local_dimming (0-100),
-        overlay_scale (0.5-1.5), eye_tracking (on|off). Without confirm=True it only shows the current value; pass
-        confirm=True only after the user approved the change. Before/after are appended to changes.log."""
+    def pimax_set(self, setting: PimaxSetting, value: PimaxValue, confirm: Confirm = False) -> dict:
+        """Change one headset setting through the Pimax Play CLI. Without confirm=True it only returns the current value
+        and what would change; pass confirm=True only after the user approved. Values are validated per setting, and
+        before/after are appended to changes.log; there is no automatic undo, so note the old value (pimax_settings)
+        to set it back."""
         if setting not in SETTINGS:
             return {"ok": False, "error": f"unknown setting. Use: {', '.join(SETTINGS)}"}
         value = str(value).strip().lower()

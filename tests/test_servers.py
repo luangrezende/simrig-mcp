@@ -1,9 +1,13 @@
 import asyncio
 
+import pytest
+
 from simrig_mcp.acconfig.server import build_server as build_acconfig
 from simrig_mcp.acconfig.store import AcConfig
 from simrig_mcp.pimax.server import PimaxTools
 from simrig_mcp.pimax.server import build_server as build_pimax
+from simrig_mcp.shakeit.server import ShakeItTools
+from simrig_mcp.shakeit.server import build_server as build_shakeit
 
 
 def tool_names(server) -> set[str]:
@@ -35,6 +39,22 @@ def test_tools_say_whether_they_change_files(config: AcConfig, tmp_path) -> None
     pimax = hints(build_pimax(PimaxTools(data_dir=tmp_path), read_only=False))
     assert pimax["pimax_status"]["readOnlyHint"] and pimax["pimax_set"]["destructiveHint"]
     assert pimax["pimax_save_session"] == {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
+
+
+@pytest.mark.parametrize("server", ["acconfig", "pimax", "shakeit"])
+def test_every_tool_documents_itself_and_its_parameters(server: str, config: AcConfig, tmp_path) -> None:
+    built = {"acconfig": lambda: build_acconfig(config, read_only=False),
+             "pimax": lambda: build_pimax(PimaxTools(data_dir=tmp_path), read_only=False),
+             "shakeit": lambda: build_shakeit(ShakeItTools(common=tmp_path, data_dir=tmp_path), read_only=False)}[server]()
+    tools = asyncio.run(built.list_tools())
+    names = {t.name for t in tools}
+    for tool in tools:
+        schema = getattr(tool, "input_schema", None) or tool.inputSchema
+        undocumented = [name for name, prop in schema.get("properties", {}).items() if not prop.get("description")]
+        assert not undocumented, f"{tool.name}: {undocumented}"
+        assert tool.annotations is not None, tool.name
+        assert "\n " not in tool.description, f"{tool.name}: docstring indentation leaked"
+        assert any(other in tool.description for other in names - {tool.name}), f"{tool.name} names no sibling tool"
 
 
 def test_tool_schema_hides_self(config: AcConfig) -> None:
