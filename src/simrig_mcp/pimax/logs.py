@@ -61,19 +61,26 @@ def settings_state(log_dir: Path = PISERVICE_LOG_DIR, runtime_dir: Path = RUNTIM
             "note": "Values observed in the PiService log. A missing key was not observed; it does not mean off."}
 
 
+def parse_sessions_from_lines(lines) -> dict[int, list[dict]]:
+    sessions: dict[int, list[dict]] = {}
+    for line in lines:
+        m = FPS_LINE.match(line)
+        if not m:
+            continue
+        ts, pid, level, fa, fc, ma, mc, _mbl, st, dc, gpu, cpu = m.groups()
+        sessions.setdefault(int(pid), []).append({
+            "t": ts, "warn": level == "Warning", "fps_app": float(fa), "fps_comp": float(fc),
+            "missed_app": int(ma), "missed_comp": int(mc), "stale": int(st), "discard": int(dc),
+            "gpu": int(gpu), "cpu": int(cpu)})
+    return sessions
+
+
 def parse_sessions(files: list[Path]) -> dict[int, list[dict]]:
     sessions: dict[int, list[dict]] = {}
     for f in files:
         with f.open(encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                m = FPS_LINE.match(line)
-                if not m:
-                    continue
-                ts, pid, level, fa, fc, ma, mc, _mbl, st, dc, gpu, cpu = m.groups()
-                sessions.setdefault(int(pid), []).append({
-                    "t": ts, "warn": level == "Warning", "fps_app": float(fa), "fps_comp": float(fc),
-                    "missed_app": int(ma), "missed_comp": int(mc), "stale": int(st), "discard": int(dc),
-                    "gpu": int(gpu), "cpu": int(cpu)})
+            for pid, rows in parse_sessions_from_lines(fh).items():
+                sessions.setdefault(pid, []).extend(rows)
     return sessions
 
 
@@ -100,6 +107,46 @@ def summarize(rows: list[dict]) -> dict:
         "gpu_pct_mean": round(statistics.fmean(r["gpu"] for r in rows), 1), "gpu_pct_p95": _pct([r["gpu"] for r in rows], .95),
         "cpu_pct_mean": round(statistics.fmean(r["cpu"] for r in rows), 1), "cpu_pct_p95": _pct([r["cpu"] for r in rows], .95),
     }
+
+
+MIN_SECONDS = 60
+# Smallest change that counts, per metric, and whether higher is better. Below these, one run vs one run is noise.
+COMPARE_RULES = {
+    "fps_app_mean": (2.0, True),
+    "fps_app_1pct_low": (3.0, True),
+    "pct_frames_missed": (0.5, False),
+    "stale_per_minute": (5.0, False),
+    "gpu_pct_p95": (5.0, False),
+    "cpu_pct_p95": (5.0, False),
+}
+
+
+def _comparable(s: dict) -> dict:
+    stale = s.get("frames_stale", 0) * 60 / s["seconds"] if s.get("seconds") else 0
+    return {**s, "stale_per_minute": round(stale, 2)}
+
+
+def compare(before: dict, after: dict) -> dict:
+    """Compare two session summaries metric by metric and give a verdict: better, worse, mixed or no clear difference.
+    GPU/CPU p95 lower means more headroom at the same settings."""
+    b, a = _comparable(before), _comparable(after)
+    deltas, improved, worse = {}, [], []
+    for metric, (threshold, higher_is_better) in COMPARE_RULES.items():
+        if b.get(metric) is None or a.get(metric) is None:
+            continue
+        delta = round(a[metric] - b[metric], 3)
+        deltas[metric] = {"before": b[metric], "after": a[metric], "delta": delta, "threshold": threshold}
+        if abs(delta) < threshold:
+            continue
+        (improved if (delta > 0) == higher_is_better else worse).append(metric)
+    if min(b.get("seconds", 0), a.get("seconds", 0)) < MIN_SECONDS:
+        return {"verdict": "inconclusive", "reason": f"each session needs at least {MIN_SECONDS} s of driving",
+                "deltas": deltas, "improved": improved, "worse": worse}
+    verdict = ("mixed" if improved and worse else "better" if improved else "worse" if worse
+               else "no clear difference")
+    return {"verdict": verdict, "deltas": deltas, "improved": improved, "worse": worse,
+            "note": "One run each. Compare the same car, track, weather and time of day, or the difference can be "
+                    "the conditions and not the change."}
 
 
 def pid_of(exe: str) -> int | None:

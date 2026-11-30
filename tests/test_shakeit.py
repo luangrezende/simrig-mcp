@@ -146,8 +146,11 @@ def test_server_tools(tmp_path: Path) -> None:
     common = write_common(tmp_path / "Common", bass([container("RPMContainer")]),
                           motors([container("WheelsLockContainer")], {"WheelsLockContainer": "0;1;100;;;"}))
     tools = ShakeItTools(common)
-    names = {t.name for t in asyncio.run(build_server(tools).list_tools())}
-    assert names == {"shakeit_audit", "shakeit_effects", "shakeit_outputs"}
+    names = {t.name for t in asyncio.run(build_server(tools, read_only=False).list_tools())}
+    assert names == {"shakeit_audit", "shakeit_effects", "shakeit_outputs", "shakeit_profiles",
+                     "shakeit_set_profile", "shakeit_undo"}
+    read_only = {t.name for t in asyncio.run(build_server(tools, read_only=True).list_tools())}
+    assert read_only == {"shakeit_audit", "shakeit_effects", "shakeit_outputs", "shakeit_profiles"}
     assert tools.shakeit_effects("motors")["effects"][0]["routed"] is True
     assert not tools.shakeit_effects("wheel")["ok"]
     outputs = tools.shakeit_outputs()

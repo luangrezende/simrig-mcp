@@ -18,6 +18,7 @@ Files are addressed as `<root>/<relative path>`:
 | `ac_read_text`, `ac_list_backups` | `ac_install_mod` - .zip/.7z/.rar or folder, dry run by default; `ac_undo` |
 | `ac_list_modes` - VR/monitor setups and the active one | `ac_set_mode`, `ac_switch_mode` - CSP + video preset together |
 | `ac_crash_report` - last crash: AC stack, CSP fatal lines, track, dump | |
+| `ac_versions` - installed CSP, WeatherFX (Pure Gamma/LCS...) and Lua apps; `check_online=True` compares CSP with acstuff.club | |
 
 Content Manager does not watch these files, so an open CM may show old values and write them back over a change;
 every write returns a `warning` while CM (or AC) is open. With AC running, most changes apply on the next session.
@@ -38,6 +39,8 @@ Archive entries that would land outside the game folder are refused, and executa
 | `pimax_settings` | Pimax CLI: quality, brightness, local dimming, overlay scale, eye tracking |
 | `pimax_runtime_state` | PiService log: per-app render scale, FOV, foveated/quad views, smart smoothing, upscaling actually read by the runtime |
 | `pimax_runtime_stats` | Compositor log: app vs compositor FPS, % missed frames, stale/discarded, GPU%/CPU% per session (`exe="acs"` for AC) |
+| `pimax_save_session` | Saves one session's summary under a label, so it can be compared after the logs rotate |
+| `pimax_compare` | Before/after: two sessions (saved label, PID or `latest`) metric by metric, with the threshold each delta must pass and a verdict |
 | `pimax_set` | Pimax CLI, closed list of settings, `confirm=True` required |
 
 Refresh rate, FOV, foveated rendering and Smart Smoothing are not exposed by the Pimax CLI; change them in Pimax Play.
@@ -50,6 +53,17 @@ The PimaxClient `config.json` (login token) is never read.
 | `shakeit_audit` | Findings for the active bass and motor profiles, following [one event, one owner](simhub-haptics-one-event-one-owner.md) |
 | `shakeit_effects` | Effects of the active `bass` or `motors` profile: enabled, gain, filter, output, routed |
 | `shakeit_outputs` | Shaker sound outputs (filters, latency mode, channels) and the motor routing table per output |
+| `shakeit_profiles` | Profiles for `bass` or `motors`: active one and which games use each |
+| `shakeit_set_profile` | Makes a profile active (and the one loaded for a game). `confirm=True` required, SimHub must be closed, backed up |
+| `shakeit_undo` | Restores the settings file from a backup; the current file is backed up first |
+
+`shakeit_set_profile` changes only `activeProfileId` and `LastGameProfiles[game]` in the settings file and keeps
+the rest byte for byte. SimHub keeps settings in memory and saves them on exit, so it refuses while SimHub is open.
+
+**Measuring a change.** Drive a few minutes in VR, `pimax_save_session("before")`, make one change, drive the same
+car and track again, then `pimax_compare("before", "latest")`. Each metric has a minimum delta (2 FPS mean, 3 FPS 1%
+low, 0.5 points of missed frames, 5 stale frames per minute, 5 points of GPU/CPU p95); smaller deltas count as noise,
+and sessions under 60 s are inconclusive.
 
 The same audit runs without any AI: `uvx simrig-mcp shakeit-audit` (add `--json` for the full result).
 
@@ -65,9 +79,11 @@ Everything is auto-detected; override only if needed.
 | `AC_CONFIG_MCP_HOME` | `%LOCALAPPDATA%\ac-config-mcp` (backups and `changes.log`) |
 | `AC_CONFIG_MCP_READ_ONLY` | off |
 | `PIMAX_CLI` | `%ProgramFiles%\Pimax\PimaxClient\pimaxui\resources\pimaxcli\pimax.exe` |
-| `PIMAX_MCP_HOME` | `%LOCALAPPDATA%\pimax-mcp` (`changes.log`) |
+| `PIMAX_MCP_HOME` | `%LOCALAPPDATA%\pimax-mcp` (`changes.log`, saved sessions) |
 | `PIMAX_MCP_READ_ONLY` | off |
 | `SIMHUB_DIR` | `%ProgramFiles(x86)%\SimHub` (settings read from `PluginsData\Common`) |
+| `SHAKEIT_MCP_HOME` | `%LOCALAPPDATA%\shakeit-mcp` (backups and `changes.log`) |
+| `SHAKEIT_MCP_READ_ONLY` | off |
 
 ## Development
 

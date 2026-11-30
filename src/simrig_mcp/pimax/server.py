@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from . import logs
 from .cli import SETTINGS, PimaxCli
 
 DATA_DIR = Path(os.environ.get("PIMAX_MCP_HOME") or logs.LOCAL / "pimax-mcp")
+SESSION_LABEL = re.compile(r"^[\w .-]{1,60}$")
 
 
 class PimaxTools:
@@ -18,6 +20,7 @@ class PimaxTools:
                  piservice_log_dir: Path = logs.PISERVICE_LOG_DIR, runtime_dir: Path = logs.RUNTIME_DIR):
         self.cli = cli or PimaxCli()
         self.changes_log = data_dir / "changes.log"
+        self.sessions_dir = data_dir / "sessions"
         self.piservice_log_dir = piservice_log_dir
         self.runtime_dir = runtime_dir
 
@@ -43,6 +46,48 @@ class PimaxTools:
         compositor log. exe='acs' picks Assetto Corsa (run while the game is open or right after). list_sessions=True
         lists sessions by PID. Read-only."""
         return logs.runtime_stats(exe, pid, list_sessions, logs_to_read, self.runtime_dir)
+
+    def _resolve_session(self, ref: str, logs_to_read: int) -> dict:
+        if ref == "latest" or ref.isdigit():
+            stats = logs.runtime_stats(pid=0 if ref == "latest" else int(ref), logs=logs_to_read,
+                                       runtime_dir=self.runtime_dir)
+            if not stats.get("ok"):
+                return stats
+            return {"ok": True, "label": ref, "pid": stats["pid"], "summary": stats}
+        path = self.sessions_dir / f"{ref}.json"
+        if not SESSION_LABEL.match(ref) or not path.exists():
+            return {"ok": False, "error": f"no saved session '{ref}'",
+                    "saved": sorted(p.stem for p in self.sessions_dir.glob("*.json"))}
+        return {"ok": True, **json.loads(path.read_text(encoding="utf-8"))}
+
+    def pimax_save_session(self, label: str, exe: str = "", pid: int = 0, logs_to_read: int = 3) -> dict:
+        """Save the summary of one VR session under a label (e.g. 'before vrs'), so it can be compared later even
+        after the Pimax logs rotate. Picks the session like pimax_runtime_stats (exe='acs', pid, or the latest)."""
+        if not SESSION_LABEL.match(label):
+            return {"ok": False, "error": "label: letters, digits, spaces, '.', '_' or '-' (max 60)"}
+        stats = logs.runtime_stats(exe, pid, False, logs_to_read, self.runtime_dir)
+        if not stats.get("ok"):
+            return stats
+        record = {"label": label, "saved_at": datetime.now().isoformat(timespec="seconds"), "pid": stats["pid"],
+                  "summary": stats}
+        self.sessions_dir.mkdir(parents=True, exist_ok=True)
+        (self.sessions_dir / f"{label}.json").write_text(json.dumps(record, ensure_ascii=False, indent=1),
+                                                         encoding="utf-8")
+        return {"ok": True, **record}
+
+    def pimax_compare(self, before: str, after: str = "latest", logs_to_read: int = 3) -> dict:
+        """Did a change help? Compares two VR sessions: each is a label saved with pimax_save_session, a PID, or
+        'latest'. Reports FPS mean and 1% low, % frames missed, stale frames per minute and GPU/CPU p95, with the
+        threshold each delta must pass, and a verdict (better, worse, mixed, no clear difference, inconclusive).
+        Read-only."""
+        b = self._resolve_session(before, logs_to_read)
+        if not b.get("ok"):
+            return b
+        a = self._resolve_session(after, logs_to_read)
+        if not a.get("ok"):
+            return a
+        return {"ok": True, "before": {"label": b["label"], "pid": b["pid"]},
+                "after": {"label": a["label"], "pid": a["pid"]}, **logs.compare(b["summary"], a["summary"])}
 
     def pimax_set(self, setting: str, value: str, confirm: bool = False) -> dict:
         """Change one Pimax setting: quality (auto|low|mid|high|custom), brightness (0-100), local_dimming (0-100),
@@ -72,7 +117,7 @@ def build_server(tools: PimaxTools | None = None, read_only: bool | None = None)
         read_only = env_flag(os.environ.get("PIMAX_MCP_READ_ONLY"))
     mcp = FastMCP("pimax")
     fns = [tools.pimax_status, tools.pimax_doctor, tools.pimax_settings, tools.pimax_runtime_state,
-           tools.pimax_runtime_stats]
+           tools.pimax_runtime_stats, tools.pimax_save_session, tools.pimax_compare]
     if not read_only:
         fns.append(tools.pimax_set)
     for fn in fns:

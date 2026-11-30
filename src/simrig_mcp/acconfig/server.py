@@ -19,7 +19,7 @@ def build_server(config: AcConfig | None = None, read_only: bool | None = None) 
         "ac_read_video_preset": config.read_video_preset, "ac_list_apps": config.list_apps,
         "ac_list_pp_filters": config.list_pp_filters, "ac_read_text": config.read_text,
         "ac_list_backups": config.list_backups, "ac_list_modes": config.list_modes,
-        "ac_crash_report": config.crash_report,
+        "ac_crash_report": config.crash_report, "ac_versions": config.versions,
     }
     writes = {
         "ac_set": config.set, "ac_set_many": config.set_many, "ac_apply_video_preset": config.apply_video_preset,

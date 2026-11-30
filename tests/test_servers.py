@@ -32,4 +32,5 @@ def test_pimax_read_only_mode(tmp_path) -> None:
     tools = PimaxTools(data_dir=tmp_path)
     assert "pimax_set" in tool_names(build_pimax(tools, read_only=False))
     assert tool_names(build_pimax(tools, read_only=True)) == {
-        "pimax_status", "pimax_doctor", "pimax_settings", "pimax_runtime_state", "pimax_runtime_stats"}
+        "pimax_status", "pimax_doctor", "pimax_settings", "pimax_runtime_state", "pimax_runtime_stats",
+        "pimax_save_session", "pimax_compare"}

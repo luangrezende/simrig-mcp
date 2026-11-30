@@ -1,11 +1,13 @@
 """Assetto Corsa configuration operations. Every write is backed up first, logged, and reversible with undo()."""
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 import zipfile
 from collections.abc import Callable
 from datetime import datetime
@@ -24,6 +26,20 @@ INFO_SECTION_PREFIXES = ("ℹ", "â„¹")  # CSP's informational header, also a
 
 SEVEN_ZIP_CANDIDATES = (Path(r"C:\Program Files\7-Zip\7z.exe"), Path(r"C:\Program Files (x86)\7-Zip\7z.exe"))
 ARCHIVE_SUFFIXES = {".zip", ".7z", ".rar"}
+
+
+CSP_PAGE = "https://acstuff.club/patch/"
+CSP_RELEASE = re.compile(r"v(\d+\.\d+\.\d+)\s*\((recommended|latest) version\)")
+
+
+def fetch_text(url: str, timeout: int = 15) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": "simrig-mcp (+https://github.com/luangrezende/simrig-mcp)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _version_key(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v))
 
 
 def find_seven_zip() -> Path | None:
@@ -182,6 +198,30 @@ class AcConfig:
             return {"ok": False, "error": "preset not found", "available": self.list_presets()["video"]}
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         return {"ok": True, "video": ini.parse(data.get("VideoData", "").splitlines())}
+
+    def versions(self, check_online: bool = False) -> dict:
+        """Installed versions: CSP, every WeatherFX implementation (Pure Gamma/LCS, Sol...) and CSP Lua apps
+        (ppfilter apps like Exilitay Realism). check_online=True also reads acstuff.club for the latest and
+        recommended CSP and says whether an update is available."""
+        ext = self.paths.ac_root / "extension"
+        manifest = ext / "config" / "data_manifest.ini"
+        installed = ini.parse(ini.load(manifest)[0]).get("VERSION", {}).get("SHADERS_PATCH") if manifest.exists() else None
+        csp: dict = {"installed": installed}
+        if check_online:
+            try:
+                found = {label: version for version, label in CSP_RELEASE.findall(fetch_text(CSP_PAGE))}
+                csp.update(found)
+                if installed and found.get("latest"):
+                    csp["update_available"] = _version_key(found["latest"]) > _version_key(installed)
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                csp["online_error"] = str(e)
+        weather = []
+        for d in sorted((ext / "weather").glob("*")):
+            m = d / "manifest.ini"
+            if d.is_dir() and m.exists():
+                about = ini.parse(ini.load(m)[0]).get("ABOUT", {})
+                weather.append({"folder": d.name, "name": about.get("NAME"), "version": about.get("VERSION")})
+        return {"ok": True, "csp": csp, "weather": weather, "lua_apps": self.list_apps()["lua"]}
 
     def list_apps(self) -> dict:
         """AC apps: Python (apps/python, active per cfg/python.ini) and CSP Lua apps (apps/lua)."""
