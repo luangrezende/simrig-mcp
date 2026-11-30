@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "simrig-mcp"
-version = "0.3.0"
+version = "0.4.0"
 description = "MCP servers for sim racing on Windows: Assetto Corsa / CSP / Content Manager config, Pimax VR headsets and SimHub ShakeIt haptics."
 readme = "README.md"
 license = "MIT"
