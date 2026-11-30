@@ -34,6 +34,18 @@ def _strip_inline_comment(value: str) -> str:
     return value.split(" ;")[0].strip()
 
 
+def section_name(line: str) -> str | None:
+    """'[CAMERA]' and '[CAMERA] ; main cam' are both the header of CAMERA; anything else is not a header."""
+    s = line.strip()
+    if not s.startswith("["):
+        return None
+    close = s.find("]")
+    rest = s[close + 1:].strip() if close > 0 else None
+    if rest is None or (rest and not rest.startswith((";", "#"))):
+        return None
+    return s[1:close]
+
+
 def parse(lines: list[str]) -> dict[str, dict[str, str]]:
     data: dict[str, dict[str, str]] = {}
     section = ""
@@ -41,8 +53,9 @@ def parse(lines: list[str]) -> dict[str, dict[str, str]]:
         s = line.strip()
         if not s or s.startswith((";", "#")):
             continue
-        if s.startswith("[") and s.endswith("]"):
-            section = s[1:-1]
+        name = section_name(s)
+        if name is not None:
+            section = name
             data.setdefault(section, {})
         elif "=" in s:
             key, _, value = s.partition("=")
@@ -57,8 +70,9 @@ def parse_sections(lines: list[str]) -> list[tuple[str, list[str]]]:
         s = line.strip()
         if not s or s.startswith(";"):
             continue
-        if s.startswith("[") and s.endswith("]"):
-            current = (s[1:-1], [])
+        name = section_name(s)
+        if name is not None:
+            current = (name, [])
             sections.append(current)
         elif current is not None and "=" in s:
             current[1].append(s)
@@ -66,8 +80,16 @@ def parse_sections(lines: list[str]) -> list[tuple[str, list[str]]]:
 
 
 def _is_section(line: str) -> bool:
-    s = line.strip()
-    return s.startswith("[") and s.endswith("]")
+    return section_name(line) is not None
+
+
+def _replace_value(line: str, value: str) -> str:
+    """Swap only the value: indent, spacing around '=' and a trailing ' ; comment' are kept."""
+    left, _, right = line.partition("=")
+    lead = right[: len(right) - len(right.lstrip())]
+    cut = right.find(" ;")
+    tail = right[cut:] if cut >= 0 else ""
+    return f"{left}={lead}{value}{tail}"
 
 
 def set_key(lines: list[str], section: str, key: str, value: str) -> tuple[list[str], str | None]:
@@ -76,7 +98,7 @@ def set_key(lines: list[str], section: str, key: str, value: str) -> tuple[list[
     if section == "":
         start = -1
     else:
-        start = next((i for i, line in enumerate(out) if line.strip() == f"[{section}]"), None)
+        start = next((i for i, line in enumerate(out) if section_name(line) == section), None)
         if start is None:
             while out and not out[-1].strip():
                 out.pop()
@@ -89,8 +111,7 @@ def set_key(lines: list[str], section: str, key: str, value: str) -> tuple[list[
             continue
         k, sep, v = s.partition("=")
         if sep and k.strip() == key:
-            indent = out[j][: len(out[j]) - len(out[j].lstrip())]
-            out[j] = f"{indent}{key}={value}"
+            out[j] = _replace_value(out[j], value)
             return out, _strip_inline_comment(v)
     insert_at = end
     while insert_at > start + 1 and not out[insert_at - 1].strip():

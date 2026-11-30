@@ -21,7 +21,7 @@ def test_set_key_replaces_in_place_preserving_indent() -> None:
     lines = ["[A]", "  X=1 ; doc", "[B]", "X=2"]
     out, old = ini.set_key(lines, "A", "X", "5")
     assert old == "1"
-    assert out == ["[A]", "  X=5", "[B]", "X=2"]
+    assert out == ["[A]", "  X=5 ; doc", "[B]", "X=2"]
 
 
 def test_set_key_inserts_before_trailing_blank_lines_of_section() -> None:
@@ -46,3 +46,36 @@ def test_missing_file_defaults_to_crlf(tmp_path: Path) -> None:
     lines, fmt = ini.load(tmp_path / "nope.ini")
     assert lines == []
     assert fmt.newline == "\r\n" and not fmt.bom
+
+
+COMMENTED_HEADER = ["[VIDEO]", "WIDTH=2560", "", "[CAMERA] ; main cam", "MODE=1", "", "[ASSETTOCORSA]", "X=1"]
+
+
+def test_header_with_inline_comment_is_a_section_for_set_key() -> None:
+    out, previous = ini.set_key(COMMENTED_HEADER, "VIDEO", "MODE", "3")
+    assert previous is None
+    assert ini.parse(out)["CAMERA"]["MODE"] == "1"
+    assert ini.parse(out)["VIDEO"]["MODE"] == "3"
+
+
+def test_existing_section_with_commented_header_is_reused() -> None:
+    out, previous = ini.set_key(COMMENTED_HEADER, "CAMERA", "MODE", "3")
+    assert previous == "1"
+    assert sum(1 for line in out if line.strip().startswith("[CAMERA]")) == 1
+    assert "[CAMERA] ; main cam" in out
+
+
+def test_parse_reads_commented_headers() -> None:
+    data = ini.parse(COMMENTED_HEADER)
+    assert data["CAMERA"] == {"MODE": "1"} and "MODE" not in data["VIDEO"]
+    assert [name for name, _ in ini.parse_sections(COMMENTED_HEADER)] == ["VIDEO", "CAMERA", "ASSETTOCORSA"]
+
+
+def test_set_key_keeps_spacing_and_inline_comment() -> None:
+    out, previous = ini.set_key(["[VIDEO]", "FULLSCREEN = 1 ; note"], "VIDEO", "FULLSCREEN", "0")
+    assert previous == "1"
+    assert out[1] == "FULLSCREEN = 0 ; note"
+
+
+def test_bracket_text_that_is_not_a_header_stays_a_value() -> None:
+    assert ini.parse(["[A]", "LIST=[1,2] extra"])["A"]["LIST"] == "[1,2] extra"

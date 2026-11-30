@@ -152,8 +152,9 @@ class AcConfig:
         out, current = [], ""
         for line in ini.load(path)[0]:
             s = line.strip()
-            if s.startswith("[") and s.endswith("]"):
-                current = s[1:-1]
+            header = ini.section_name(s)
+            if header is not None:
+                current = header
                 continue
             if section and current != section:
                 continue
@@ -320,11 +321,12 @@ class AcConfig:
         current: tuple[str, list[str]] | None = None
         for line in ini.load(path)[0]:
             s = line.strip()
-            if s.startswith("[") and s.endswith("]") and ":" in s:
-                module, _, section = s[1:-1].partition(":")
+            header = ini.section_name(s)
+            if header is not None and ":" in header:
+                module, _, section = header.partition(":")
                 current = (section, [])
                 modules.setdefault(module, []).append(current)
-            elif s.startswith("[") and s.endswith("]"):
+            elif header is not None:
                 current = None
             elif current is not None and "=" in s and not s.startswith(";"):
                 current[1].append(s)
