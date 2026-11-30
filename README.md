@@ -14,7 +14,7 @@ keep a backup, measure, and roll back if it got worse.
 | **`pimax-mcp`** | Reads and adjusts a **Pimax** headset through the official Pimax Play CLI, and parses the Pimax runtime logs for what the CLI does not show: the render settings actually in effect per game, and per-session app/compositor FPS with missed, stale and discarded frames. Compares two sessions before/after a change. |
 | **`shakeit-mcp`** | Audits **SimHub ShakeIt** haptics (bass shakers and motor outputs such as Arduino, Fanatec or Simagic, and a SimParts belt): the same event on several devices, continuous effects stacked on one shaker, gain headroom, effects that are on but routed nowhere. Switches the active profile only with your OK and SimHub closed. |
 
-**Status:** beta, actively maintained (0.4.1, November 2026). I use it on my own rig every week; Windows only. Bug reports and ideas go in
+**Status:** beta, actively maintained (0.5.0, November 2026). I use it on my own rig every week; Windows only. Bug reports and ideas go in
 [issues](https://github.com/luangrezende/simrig-mcp/issues).
 
 ## Why not just edit the files, or use Content Manager presets?
