@@ -1,10 +1,12 @@
 """Line-preserving INI editing: comments, BOM and line endings survive a round trip."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 BOM = b"\xef\xbb\xbf"
+_INLINE_COMMENT = re.compile(r"\s;")
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,7 @@ def save(path: Path, lines: list[str], fmt: TextFormat) -> None:
 
 
 def _strip_inline_comment(value: str) -> str:
-    return value.split(" ;")[0].strip()
+    return _INLINE_COMMENT.split(value, maxsplit=1)[0].strip()
 
 
 def section_name(line: str) -> str | None:
@@ -84,11 +86,11 @@ def _is_section(line: str) -> bool:
 
 
 def _replace_value(line: str, value: str) -> str:
-    """Swap only the value: indent, spacing around '=' and a trailing ' ; comment' are kept."""
+    """Swap only the value: indent, spacing around '=' and a trailing comment after whitespace are kept."""
     left, _, right = line.partition("=")
     lead = right[: len(right) - len(right.lstrip())]
-    cut = right.find(" ;")
-    tail = right[cut:] if cut >= 0 else ""
+    comment = _INLINE_COMMENT.search(right)
+    tail = right[comment.start():] if comment else ""
     return f"{left}={lead}{value}{tail}"
 
 

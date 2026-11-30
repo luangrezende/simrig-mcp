@@ -77,5 +77,19 @@ def test_set_key_keeps_spacing_and_inline_comment() -> None:
     assert out[1] == "FULLSCREEN = 0 ; note"
 
 
+def test_parse_strips_comment_after_tab() -> None:
+    assert ini.parse(["[VIDEO]", "FPS=60\t; note"])["VIDEO"]["FPS"] == "60"
+
+
+def test_set_key_keeps_comment_after_tab() -> None:
+    out, previous = ini.set_key(["[VIDEO]", "FPS=60\t; note"], "VIDEO", "FPS", "90")
+    assert previous == "60"
+    assert out[1] == "FPS=90\t; note"
+
+
+def test_semicolon_inside_value_is_not_a_comment() -> None:
+    assert ini.parse(["[A]", "PATH=a;b"])["A"]["PATH"] == "a;b"
+
+
 def test_bracket_text_that_is_not_a_header_stays_a_value() -> None:
     assert ini.parse(["[A]", "LIST=[1,2] extra"])["A"]["LIST"] == "[1,2] extra"
