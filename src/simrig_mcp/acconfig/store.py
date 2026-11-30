@@ -1,6 +1,7 @@
 """Assetto Corsa configuration operations. Every write is backed up first, logged, and reversible with undo()."""
 from __future__ import annotations
 
+import difflib
 import http.client
 import json
 import re
@@ -40,6 +41,44 @@ def fetch_text(url: str, timeout: int = 15) -> str:
 
 def _version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))
+
+
+def _ui_json(path: Path | None) -> dict:
+    """Mod ui_*.json files are often loose JSON (control chars, trailing commas); never fail a listing over one."""
+    if path is None or not path.exists():
+        return {}
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    for candidate in (text, re.sub(r",(\s*[}\]])", r"\1", text)):
+        try:
+            data = json.loads(candidate, strict=False)
+            return data if isinstance(data, dict) else {}
+        except ValueError:
+            continue
+    name = re.search(r'"name"\s*:\s*"([^"]*)"', text)
+    return {"name": name.group(1)} if name else {}
+
+
+def _config_lines(path: Path | None) -> list[str] | None:
+    if path is None or not path.exists():
+        return None
+    if path.suffix.lower() == ".cmpreset":
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        return data.get("VideoData", "").replace("\r\n", "\n").rstrip("\n").split("\n")
+    return ini.load(path)[0]
+
+
+def _line_or_key_changes(path: Path, before: list[str], after: list[str], max_lines: int = 80) -> dict:
+    if path.suffix.lower() in {".ini", ".cmpreset"}:
+        old, new = ini.parse(before), ini.parse(after)
+        changes = [{"section": section, "key": key, "backup": old.get(section, {}).get(key),
+                    "current": new.get(section, {}).get(key)}
+                   for section in sorted(set(old) | set(new))
+                   for key in sorted(set(old.get(section, {})) | set(new.get(section, {})))
+                   if old.get(section, {}).get(key) != new.get(section, {}).get(key)]
+        if changes:
+            return {"keys": changes}
+    lines = list(difflib.unified_diff(before, after, "backup", "current", lineterm="", n=1))
+    return {"diff": lines[:max_lines], "truncated": len(lines) > max_lines}
 
 
 def find_seven_zip() -> Path | None:
@@ -239,6 +278,39 @@ class AcConfig:
                 lua.append({"app": d.name, "name": about.get("NAME"), "version": about.get("VERSION")})
         return {"python": python, "lua": lua}
 
+    def list_content(self, kind: str = "cars", filter: str = "", limit: int = 100) -> dict:
+        """Installed cars or tracks (kind='cars' | 'tracks'), filtered by id, name or brand (case-insensitive).
+        Cars: name, brand, class, version and how many saved setups they have. Tracks: each layout with its length."""
+        if kind not in {"cars", "tracks"}:
+            return {"ok": False, "error": "kind must be 'cars' or 'tracks'"}
+        base = self.paths.ac_root / "content" / kind
+        items = []
+        for d in sorted(p for p in base.glob("*") if p.is_dir()) if base.exists() else []:
+            item = self._car(d) if kind == "cars" else self._track(d)
+            names = [item["id"], item.get("name"), item.get("brand"), *(lay["name"] for lay in item.get("layouts", []))]
+            if filter.lower() in " ".join(str(n) for n in names if n).lower():
+                items.append(item)
+        limit = max(1, limit)
+        return {"ok": True, "kind": kind, "total": len(items), "items": items[:limit], "truncated": len(items) > limit}
+
+    def _car(self, d: Path) -> dict:
+        ui = _ui_json(d / "ui" / "ui_car.json")
+        setups = self.paths.documents_cfg.parent / "setups" / d.name
+        saved = sum(1 for p in setups.rglob("*.ini") if p.name.lower() != "last.ini") if setups.exists() else 0
+        return {"id": d.name, "name": ui.get("name"), "brand": ui.get("brand"), "class": ui.get("class"),
+                "version": ui.get("version"), "setups": saved}
+
+    @staticmethod
+    def _track(d: Path) -> dict:
+        main = d / "ui" / "ui_track.json"
+        sources: list[tuple[str, Path | None]] = (
+            [("", main)] if main.exists() else [(p.parent.name, p) for p in sorted(d.glob("ui/*/ui_track.json"))])
+        if not sources:
+            sources = [(p.stem.removeprefix("models").lstrip("_"), None) for p in sorted(d.glob("models*.ini"))]
+        uis = [(layout, _ui_json(path)) for layout, path in sources]
+        return {"id": d.name, "country": uis[0][1].get("country") if uis else None,
+                "layouts": [{"layout": layout, "name": ui.get("name"), "length_m": ui.get("length")} for layout, ui in uis]}
+
     def list_pp_filters(self) -> dict:
         """Post-processing filters available (system/cfg/ppfilters) and the one active in video.ini."""
         video = self.paths.roots["cfg"] / "video.ini"
@@ -262,6 +334,35 @@ class AcConfig:
             m = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
             out.append({"backup": d.name, "reason": m.get("reason"), "files": [f["original"] for f in m.get("files", [])]})
         return out
+
+    def diff(self, backup: str = "") -> dict:
+        """What changed since a backup (empty = the most recent; names from ac_list_backups), key by key for .ini
+        and presets, line by line for other files. Read only: use it before ac_undo to see what undo would revert."""
+        dirs = self._backup_dirs()
+        if not dirs:
+            return {"ok": False, "error": "no backups"}
+        d = next((x for x in dirs if x.name == backup), None) if backup else dirs[0]
+        if d is None:
+            return {"ok": False, "error": "backup not found", "recent": [x.name for x in dirs[:10]]}
+        manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        files = []
+        for f in manifest["files"]:
+            current = Path(f["original"])
+            saved = d / f["copy"] if f.get("copy") else None
+            before, after = _config_lines(saved), _config_lines(current)
+            if before is None and after is None:
+                continue
+            entry: dict = {"file": str(current)}
+            if before is None:
+                entry["status"] = "created"
+            elif after is None:
+                entry["status"] = "deleted"
+            elif before == after:
+                entry["status"] = "unchanged"
+            else:
+                entry.update(status="changed", **_line_or_key_changes(current, before, after))
+            files.append(entry)
+        return {"ok": True, "backup": d.name, "reason": manifest.get("reason"), "files": files}
 
     # ---------- write ----------
 
@@ -488,6 +589,10 @@ class AcConfig:
                 plan.append((d, ac_root / "content" / "tracks" / d.name))
         return plan
 
+    def _seven_zip(self, *args: str, timeout: int) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(self.seven_zip), *args], timeout=timeout, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
     def _extract(self, src: Path, tmp: Path) -> str | None:
         """Extract src into tmp; returns an error message, or None on success."""
         if src.suffix.lower() == ".zip":
@@ -500,10 +605,8 @@ class AcConfig:
             return None
         if self.seven_zip is None:
             return "7-Zip not found: install it, or extract the archive and pass the folder"
-        flags = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace",
-                 "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
         try:
-            listing = subprocess.run([str(self.seven_zip), "l", "-slt", "-ba", str(src)], timeout=120, **flags)
+            listing = self._seven_zip("l", "-slt", "-ba", str(src), timeout=120)
         except subprocess.TimeoutExpired:
             return "7-Zip took too long to list the archive"
         if listing.returncode != 0:
@@ -515,7 +618,7 @@ class AcConfig:
                 if Path(name).is_absolute() or (target != tmp and tmp not in target.parents):
                     return f"archive entry escapes the target folder: {name}"
         try:
-            done = subprocess.run([str(self.seven_zip), "x", "-y", f"-o{tmp}", str(src)], timeout=600, **flags)
+            done = self._seven_zip("x", "-y", f"-o{tmp}", str(src), timeout=600)
         except subprocess.TimeoutExpired:
             return "7-Zip took too long to extract the archive"
         if done.returncode != 0:

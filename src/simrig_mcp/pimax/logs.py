@@ -130,7 +130,9 @@ def compare(before: dict, after: dict) -> dict:
     """Compare two session summaries metric by metric and give a verdict: better, worse, mixed or no clear difference.
     GPU/CPU p95 lower means more headroom at the same settings."""
     b, a = _comparable(before), _comparable(after)
-    deltas, improved, worse = {}, [], []
+    deltas: dict[str, dict] = {}
+    improved: list[str] = []
+    worse: list[str] = []
     for metric, (threshold, higher_is_better) in COMPARE_RULES.items():
         if b.get(metric) is None or a.get(metric) is None:
             continue

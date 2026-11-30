@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from ..compat import FastMCP, env_flag
+from ..compat import FastMCP, add_tool, env_flag
 from . import logs
 from .cli import SETTINGS, PimaxCli
 
@@ -116,12 +116,12 @@ def build_server(tools: PimaxTools | None = None, read_only: bool | None = None)
     if read_only is None:
         read_only = env_flag(os.environ.get("PIMAX_MCP_READ_ONLY"))
     mcp = FastMCP("pimax")
-    fns = [tools.pimax_status, tools.pimax_doctor, tools.pimax_settings, tools.pimax_runtime_state,
-           tools.pimax_runtime_stats, tools.pimax_save_session, tools.pimax_compare]
+    for fn in (tools.pimax_status, tools.pimax_doctor, tools.pimax_settings, tools.pimax_runtime_state,
+               tools.pimax_runtime_stats, tools.pimax_compare):
+        add_tool(mcp, fn, fn.__name__, read_only=True)
+    add_tool(mcp, tools.pimax_save_session, "pimax_save_session", read_only=False)
     if not read_only:
-        fns.append(tools.pimax_set)
-    for fn in fns:
-        mcp.tool(name=fn.__name__)(fn)
+        add_tool(mcp, tools.pimax_set, "pimax_set", read_only=False, destructive=True)
     return mcp
 
 

@@ -95,15 +95,13 @@ def _replace_value(line: str, value: str) -> str:
 def set_key(lines: list[str], section: str, key: str, value: str) -> tuple[list[str], str | None]:
     """Replace or insert key=value inside section. Returns (new_lines, previous_value)."""
     out = list(lines)
-    if section == "":
-        start = -1
-    else:
-        start = next((i for i, line in enumerate(out) if section_name(line) == section), None)
-        if start is None:
-            while out and not out[-1].strip():
-                out.pop()
-            out += ["", f"[{section}]", f"{key}={value}"] if out else [f"[{section}]", f"{key}={value}"]
-            return out, None
+    found = -1 if section == "" else next((i for i, line in enumerate(out) if section_name(line) == section), None)
+    if found is None:
+        while out and not out[-1].strip():
+            out.pop()
+        out += ["", f"[{section}]", f"{key}={value}"] if out else [f"[{section}]", f"{key}={value}"]
+        return out, None
+    start = found
     end = next((j for j in range(start + 1, len(out)) if _is_section(out[j])), len(out))
     for j in range(start + 1, end):
         s = out[j].strip()

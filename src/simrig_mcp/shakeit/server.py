@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from ..compat import FastMCP, env_flag
+from ..compat import FastMCP, add_tool, env_flag
 from . import audit as A
 
 DATA_DIR = Path(os.environ.get("SHAKEIT_MCP_HOME")
@@ -161,11 +161,11 @@ def build_server(tools: ShakeItTools | None = None, read_only: bool | None = Non
     if read_only is None:
         read_only = env_flag(os.environ.get("SHAKEIT_MCP_READ_ONLY"))
     mcp = FastMCP("shakeit")
-    fns = [tools.shakeit_audit, tools.shakeit_effects, tools.shakeit_outputs, tools.shakeit_profiles]
+    for fn in (tools.shakeit_audit, tools.shakeit_effects, tools.shakeit_outputs, tools.shakeit_profiles):
+        add_tool(mcp, fn, fn.__name__, read_only=True)
     if not read_only:
-        fns += [tools.shakeit_set_profile, tools.shakeit_undo]
-    for fn in fns:
-        mcp.tool(name=fn.__name__)(fn)
+        for write in (tools.shakeit_set_profile, tools.shakeit_undo):
+            add_tool(mcp, write, write.__name__, read_only=False, destructive=True)
     return mcp
 
 

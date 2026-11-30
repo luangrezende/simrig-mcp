@@ -19,9 +19,14 @@ Files are addressed as `<root>/<relative path>`:
 | `ac_list_modes` - VR/monitor setups and the active one | `ac_set_mode`, `ac_switch_mode` - CSP + video preset together |
 | `ac_crash_report` - last crash: AC stack, CSP fatal lines, track, dump | |
 | `ac_versions` - installed CSP, WeatherFX (Pure Gamma/LCS...) and Lua apps; `check_online=True` compares CSP with acstuff.club | |
+| `ac_diff` - what changed since a backup: key by key for ini and presets, lines for other files | |
+| `ac_list_content` - installed cars (name, brand, class, version, saved setups) or tracks (layouts, length), with a filter | |
 
 Content Manager does not watch these files, so an open CM may show old values and write them back over a change;
 every write returns a `warning` while CM (or AC) is open. With AC running, most changes apply on the next session.
+
+Every tool carries the MCP hints `readOnlyHint` / `destructiveHint`, so a client can let reads through and
+ask before a change.
 
 **Modes.** VR and monitor need different CSP options (OpenXR, VRS), so switching only the video preset can leave
 VR-only CSP settings active on a monitor and crash the game while loading the track. `ac_set_mode("vr", csp_preset,

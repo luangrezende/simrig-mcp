@@ -29,13 +29,22 @@ ac-config-mcp = "simrig_mcp.acconfig.server:main"
 pimax-mcp = "simrig_mcp.pimax.server:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8",
+    "ruff>=0.6",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/simrig_mcp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src"]
+python_version = "3.10"
+platform = "win32"
 
 [tool.ruff]
 line-length = 130

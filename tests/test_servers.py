@@ -19,6 +19,24 @@ def test_acconfig_tools_and_read_only_mode(config: AcConfig) -> None:
     assert not writes & read_only
 
 
+def hints(server) -> dict[str, dict]:
+    out = {}
+    for t in asyncio.run(server.list_tools()):
+        a = t.annotations
+        out[t.name] = a.model_dump(by_alias=True, exclude_none=True) if a else {}
+    return out
+
+
+def test_tools_say_whether_they_change_files(config: AcConfig, tmp_path) -> None:
+    ac = hints(build_acconfig(config, read_only=False))
+    assert ac["ac_read"]["readOnlyHint"] and ac["ac_diff"]["readOnlyHint"] and ac["ac_list_content"]["readOnlyHint"]
+    assert ac["ac_set"] == {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}
+    assert ac["ac_versions"]["openWorldHint"]
+    pimax = hints(build_pimax(PimaxTools(data_dir=tmp_path), read_only=False))
+    assert pimax["pimax_status"]["readOnlyHint"] and pimax["pimax_set"]["destructiveHint"]
+    assert pimax["pimax_save_session"] == {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
+
+
 def test_tool_schema_hides_self(config: AcConfig) -> None:
     tools = {t.name: t for t in asyncio.run(build_acconfig(config, read_only=False).list_tools())}
     tool = tools["ac_set"]

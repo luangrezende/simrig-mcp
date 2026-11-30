@@ -23,12 +23,14 @@ You can, and CM presets stay the right tool for setups you already trust. simrig
 change at a time on the real files without you losing track.
 
 - **Backup before every write**, one folder per change with a manifest, plus a JSON-lines `changes.log`.
-- **`ac_undo`** restores any backup, and backs up the current state first, so undo is undoable.
+- **`ac_undo`** restores any backup, and backs up the current state first, so undo is undoable. `ac_diff` shows,
+  key by key, what undo would revert.
 - **Surgical edits**: comments, BOM and CRLF line endings survive; only the key you set changes.
 - **Fenced paths**: known roots and text extensions only. No `..`, no executables, no arbitrary files.
 - **Mod install is a dry run by default**, refuses archive entries that escape the game folder, never copies `.exe/.dll/.bat/.ps1/...`,
   and refuses to install while the game is open.
 - **Pimax changes need `confirm=True`**, which the model is told to pass only after you approve, against a closed list.
+- **Tools say what they do**: reads are marked `readOnlyHint`, writes `destructiveHint`, so your client can auto-approve reads.
 - **Read-only mode**: `AC_CONFIG_MCP_READ_ONLY=1` / `PIMAX_MCP_READ_ONLY=1` / `SHAKEIT_MCP_READ_ONLY=1` and the write tools are not even registered.
 
 ## Install
@@ -101,6 +103,10 @@ More things people ask:
 > "AC crashed while loading the track. What happened?"
 
 `ac_crash_report` pulls the crash stack from the AC log, the fatal lines from the CSP log, the track and the dump file.
+
+> "It felt better yesterday. What did we change since then?"
+
+`ac_list_backups` + `ac_diff` list every key that moved since that backup, before anything is undone.
 
 > "Switch to monitor" / "back to VR"
 
