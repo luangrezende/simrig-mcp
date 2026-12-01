@@ -8,6 +8,29 @@ Three [MCP](https://modelcontextprotocol.io) servers that let an AI assistant (C
 work on a Windows sim racing rig the way a careful engineer would: read the real configuration, change one thing,
 keep a backup, measure, and roll back if it got worse.
 
+```mermaid
+flowchart LR
+    client["MCP client<br/>Claude Code, Claude Desktop, Cursor"]
+    ac["ac-config-mcp"]
+    pm["pimax-mcp"]
+    sh["shakeit-mcp"]
+    acf["AC cfg, CSP and Content Manager files"]
+    bk["ac-config-mcp backups, manifest, changes.log"]
+    sbk["shakeit-mcp backups with manifest"]
+    cli["Pimax Play CLI pimax.exe"]
+    plog["Pimax PiService logs and runtime"]
+    shf["SimHub ShakeIt settings JSON"]
+    client --> ac
+    client --> pm
+    client --> sh
+    ac -->|"edits"| acf
+    ac -->|"backup, undo"| bk
+    pm -->|"get, set with confirm"| cli
+    pm -->|"reads"| plog
+    sh -->|"audit, switch profile"| shf
+    sh -->|"backup, undo"| sbk
+```
+
 | Server | What it does |
 |---|---|
 | **`ac-config-mcp`** | Reads and edits **Assetto Corsa**, **Custom Shaders Patch** and **Content Manager** configuration: `video.ini`, CSP overrides, Pure config, CM video/CSP presets, post-processing filters, Python/Lua apps, VR/monitor modes, crash reports, mod install from .zip/.7z/.rar. Every write is backed up and undoable. |
@@ -33,7 +56,7 @@ change at a time on the real files without you losing track.
 - **Tools say what they do**: reads are marked `readOnlyHint`, writes `destructiveHint`, so your client can auto-approve reads.
 - **Read-only mode**: `AC_CONFIG_MCP_READ_ONLY=1` / `PIMAX_MCP_READ_ONLY=1` / `SHAKEIT_MCP_READ_ONLY=1` and the write tools are not even registered.
 
-## Install
+## Quick start
 
 You need Windows and [uv](https://docs.astral.sh/uv/), which brings its own Python. In Claude Code:
 
